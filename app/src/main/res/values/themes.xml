@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">知流记账</string>
+    <style name="AppTheme" parent="AppBase"/>
+    <style name="AppBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#0B1220</item>
+        <item name="android:colorAccent">#216B79</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

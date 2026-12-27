@@ -1,0 +1,225 @@
+package dev.shisui.ledger
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+internal fun Navigator.applicationSettings() {
+    intent(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",host.packageName,null)))
+}
+
+@Composable private fun StatusPanel(status:LinkState,enabled:Boolean,hasSources:Boolean) {
+    val n=nav
+    val ready=enabled && hasSources && status.active && !status.unverified
+    val blocked=status.link==Link.STALLED || status.link==Link.UNSUPPORTED || status.unverified
+    val title=when {
+        !enabled -> "自动记账已暂停"
+        status.link==Link.CHECKING -> "正在检查通知使用权"
+        status.link==Link.UNSUPPORTED -> "当前系统环境受限"
+        status.link==Link.UNKNOWN -> "无法确认通知使用权"
+        status.link==Link.NO_ACCESS -> "允许读取交易通知"
+        status.link==Link.CONNECTING -> "正在连接通知服务"
+        status.link==Link.RESTORING -> "正在恢复连接"
+        status.link==Link.STALLED -> "已授权，连接暂未恢复"
+        status.unverified -> "已连接，未收到自检通知"
+        !hasSources -> "选择通知来源"
+        else -> "正在自动记账"
+    }
+    val description=when {
+        !enabled -> "暂停期间的收支不会补记。重新开启后，从下一条交易通知开始。"
+        status.link==Link.CHECKING -> "正在向系统确认授权状态。"
+        status.link==Link.UNSUPPORTED -> "工作资料或部分旧版低内存设备不支持通知监听。可在个人空间使用，或手动记账。"
+        status.link==Link.UNKNOWN -> "系统暂时没有返回权限状态。请检查「通知使用权」，再回到这里。"
+        status.link==Link.NO_ACCESS -> "请在系统的「通知使用权」里选择知流记账。授权范围包括所有通知，知流只处理所选来源，不保存通知原文，不读历史账单。"
+        status.busy -> "通知使用权已开启，正在等待系统接通。通常需要几秒，无需反复切换权限。"
+        status.link==Link.STALLED -> "系统尚未接通通知服务。请点下方重试，仍未恢复时展开「连接与漏记帮助」。断开期间需手动补记。"
+        status.unverified -> if(Build.VERSION.SDK_INT>=31)
+            "请检查通知使用权里的「静默通知」和应用筛选。若要识别聊天应用的支付提醒，请同时检查「对话」。调整后再点一次自检。"
+            else "服务已连接，但测试通知没有返回。请检查系统的通知设置与后台限制，然后再次自检。"
+        !hasSources -> "通知服务已连接。选择常用的支付应用后即可自动记录收支。"
+        else -> "通知服务已连接。仅处理新收到的交易通知。"
+    }
+    BoxCard(color=when { ready->ink.soft; blocked && enabled->ink.butter; else->ink.paper }) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            if(enabled && status.busy) CircularProgressIndicator(Modifier.size(21.dp),strokeWidth=2.dp,color=ink.primary)
+            else Glyph(when { ready->R.drawable.g_circle_check;blocked && enabled->R.drawable.g_circle_alert;else->R.drawable.g_bell_ring },
+                23,if(blocked && enabled)ink.gold else ink.primary)
+            Space(10)
+            Heading(title,18,lines=3)
+        }
+        Gap(9)
+        Txt(description,14,ink.text,lines=12)
+        when {
+            !enabled || status.busy || status.link==Link.UNSUPPORTED -> Unit
+            status.link==Link.STALLED -> {
+                Gap(15)
+                Primary("重新连接",icon=R.drawable.g_refresh_cw){n.app.listener.refresh(manual=true)}
+            }
+            !status.active -> {
+                Gap(12)
+                Txt("「允许发送通知」只用于自检和晚报，不能代替通知使用权。",13,ink.faint,lines=5)
+                Gap(15)
+                Primary(if(status.link==Link.UNKNOWN)"检查通知使用权" else "开启通知使用权",icon=R.drawable.g_bell){n.notificationAccess()}
+            }
+            status.unverified -> {
+                Gap(14)
+                Primary("检查通知使用权",icon=R.drawable.g_settings){ n.notificationAccess() }
+            }
+            !hasSources -> {
+                Gap(14)
+                Primary("选择通知来源") {n.sourcesForTest()}
+            }
+            else -> {
+                val time=n.options.store.getLong("lastTime",0L)
+                val last=n.options.store.getString("lastResult","").orEmpty()
+                if(time>0L && last.isNotBlank()) {
+                    Gap(13)
+                    Hairline()
+                    Gap(12)
+                    Txt("最近处理　$last",13,ink.text,lines=3)
+                    Gap(2)
+                    Txt(time.displayDate(),12,ink.faint)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ConnectionTest(state:LinkState) {
+    val n=nav
+    val monitor=n.app.listener
+    val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed->
+        if(allowed) {
+            runCatching { Evening.schedule(n.app) }
+            monitor.test()
+        }
+        n.host.tick++
+    }
+    fun allowPosting() {
+        val manager=n.app.getSystemService(NotificationManager::class.java)
+        if(manager.areNotificationsEnabled()) {
+            val channel=Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,n.app.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID,ListenerMonitor.TEST_CHANNEL)
+            if(runCatching { n.host.startActivity(channel) }.isFailure) n.messageAccess()
+            return
+        }
+        if(Build.VERSION.SDK_INT>=33 && (!n.options.store.getBoolean("askedPost",false) ||
+                n.host.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+            n.options.store.edit { putBoolean("askedPost",true) }
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else n.messageAccess()
+    }
+    val hint=when(state.probe) {
+        Probe.IDLE -> "发送一条静默通知，收到后自动清除，不记账"
+        Probe.WAITING -> "正在等待系统返回测试通知…"
+        Probe.PASSED -> "${state.checkedAt.hm()} 收到自检通知。其他应用能否送达，请看下方帮助"
+        Probe.TIMEOUT -> "发送一条新的静默通知，不会记账"
+        Probe.ERROR -> "测试通知未能发出，点按重试"
+        Probe.POST_BLOCKED -> "自检需允许发送通知。这不影响读取其他应用的通知"
+    }
+    val blocked=state.probe==Probe.POST_BLOCKED
+    ActionRow(if(state.probe==Probe.PASSED)R.drawable.g_circle_check else R.drawable.g_refresh_cw,
+        when(state.probe) {
+            Probe.PASSED -> "连接自检通过"
+            Probe.WAITING -> "正在自检"
+            Probe.TIMEOUT -> "重新自检"
+            Probe.POST_BLOCKED -> "允许发送自检通知"
+            else -> "连接自检"
+        },hint,showArrow=state.probe!=Probe.WAITING
+    ) {
+        if(blocked)allowPosting() else if(state.probe!=Probe.WAITING)monitor.test()
+    }
+}
+
+@Composable fun AutoPage() {
+    val n=nav
+    val tick=LocalTick.current
+    val opts=n.options
+    val status by n.app.listener.state.collectAsStateWithLifecycle()
+    val selected=remember(tick){opts.selected.size}
+    val total=remember(tick){sourceRows(opts.extra).size}
+    val expand=remember(tick){opts.showExpansion && (opts.limitedSms || opts.newFinancialIds.isNotEmpty())}
+    val granted=status.access==Access.GRANTED
+    var help by rememberSaveable { mutableStateOf(false) }
+    ScrollPage("自动记账") {
+        StatusPanel(status,opts.capture,selected>0)
+        Gap(14)
+        BoxCard(padding=0) {
+            if(granted || status.active || !opts.capture) {
+                SwitchRow("自动记录收支",checked=opts.capture) { opts.capture=it }
+                Hairline(16)
+            }
+            ActionRow(R.drawable.g_smartphone,"通知来源",
+                if(expand)"点按启用新增的银行和支付应用" else "银行、支付、购物、出行等",
+                "$selected / $total") { n.sourcesForTest() }
+            if(status.active) {
+                Hairline(16)
+                ConnectionTest(status)
+            }
+        }
+        Gap(14)
+        BoxCard(padding=0) {
+            ActionRow(R.drawable.g_test_tube_diagonal,"试一条通知","用示例或自填内容检查识别结果，不会入账") {
+                n.push(Page.SIMULATE)
+            }
+            Hairline(16)
+            FoldRow(R.drawable.g_circle_question_mark,"连接与漏记帮助","检查授权、交易提醒和后台限制",help){help=!help}
+            AnimatedVisibility(help) {
+                Column {
+                    Hairline(16)
+                    Column(Modifier.padding(16.dp)) {
+                        if(status.active && opts.capture && selected>0) {
+                            val recent by n.app.listener.latest.collectAsStateWithLifecycle()
+                            val info=recent?.takeIf { it.id in opts.selected && it.time>=opts.activeSince(it.id,it.source) }
+                            Txt("本次连接 · 最近收到",14,ink.text,FontWeight.SemiBold)
+                            Gap(5)
+                            Txt(if(info==null)"还没收到所选来源的新通知" else "${info.time.hm()}  ${info.source} · ${info.outcome}",
+                                14,ink.primary,lines=4)
+                            Gap(6)
+                            Txt("这里只显示应用、时间和处理结果。自检通知不计入，断开连接后清空。",13,ink.faint,lines=5)
+                            Gap(12)
+                            Hairline()
+                            Gap(12)
+                        }
+                        Txt("在支付应用中打开交易提醒，确认通知栏能看到收支方向和金额。系统可能隐藏敏感通知，即使通知栏可见，应用也可能收不到正文。",14,ink.faint,lines=10)
+                        Gap(10)
+                        if(Build.VERSION.SDK_INT>=31 && granted) {
+                            Txt("某些系统可以按类型或应用过滤通知。请在通知使用权中检查「对话」「通知」「静默通知」，以及是否排除了支付应用。",14,ink.faint,lines=10)
+                            Gap(10)
+                        }
+                        if(Build.VERSION.SDK_INT>=33 && !granted) {
+                            Txt("如果系统提示设置受限，请先核实安装包和开发者的可信度。在应用系统设置的更多菜单中，可查看系统提供的受限设置选项。",14,ink.faint,lines=10)
+                            Gap(10)
+                        }
+                        Txt("锁屏后漏记，可在系统设置中检查知流记账的后台活动、自启动和电池限制。菜单名称因系统而异。",14,ink.faint,lines=10)
+                        Gap(10)
+                        Txt("已授权仍未接通时先试重新连接。若系统持续不响应，可在通知使用权中关闭再开启知流记账。请勿卸载或清除数据。",14,ink.faint,lines=12)
+                    }
+                    Hairline(16)
+                    ActionRow(R.drawable.g_settings_2,"应用系统设置"){n.applicationSettings()}
+                }
+            }
+            if(granted || status.link==Link.UNKNOWN) {
+                Hairline(16)
+                ActionRow(R.drawable.g_shield_check,"通知使用权",end=if(granted)"已授权" else "去查看"){n.notificationAccess()}
+            }
+        }
+    }
+}

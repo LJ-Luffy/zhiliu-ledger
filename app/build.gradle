@@ -1,0 +1,94 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+def keys = new File(System.getProperty('user.home'), '.local/share/shisui-ledger/signing')
+def legacy = providers.gradleProperty('legacyFixture').isPresent()
+def code = legacy ? 1 : 8
+def versionLabel = legacy ? '0.9.0' : '1.2.0'
+
+android {
+    namespace 'dev.shisui.ledger'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.shisui.ledger'
+        minSdk 26
+        targetSdk 36
+        versionCode code
+        versionName versionLabel
+        testInstrumentationRunner 'dev.shisui.ledger.LedgerBench'
+        buildConfigField 'int', 'SCHEMA', legacy ? '1' : '2'
+    }
+    signingConfigs {
+        localRelease {
+            if (new File(keys, 'release.p12').isFile()) {
+                storeFile new File(keys, 'release.p12')
+                storePassword new File(keys, 'password').text.trim()
+                keyAlias 'shisui'
+                keyPassword storePassword
+                storeType 'PKCS12'
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.localRelease
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-dev'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { compose true; buildConfig true }
+    bundle { language { enableSplit = false } }
+    packaging { resources.excludes.addAll(['META-INF/AL2.0', 'META-INF/LGPL2.1']) }
+}
+kotlin { jvmToolchain(17) }
+
+// Pin the first release certificate. Substituting a different key would make a normal update
+// impossible on an existing phone. Never generate a new key as a side effect of building.
+def pinnedSigningId = '6156b6379af98519e1d4d24d820bff282946d20f4a02c889c28dcfe4e23b3948'
+def verifySigning = tasks.register('verifyReleaseIdentity') {
+    doLast {
+        def file = new File(keys, 'release.p12')
+        def pass = new File(keys, 'password')
+        if (!file.isFile() || !pass.isFile()) {
+            throw new GradleException('找不到原发布密钥。请恢复原签名目录，或改为构建独立的 debug 包。')
+        }
+        def keystore = java.security.KeyStore.getInstance('PKCS12')
+        file.withInputStream { keystore.load(it, pass.text.trim().toCharArray()) }
+        def cert = keystore.getCertificate('shisui')
+        if (cert == null || !keystore.isKeyEntry('shisui') ||
+             java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded).encodeHex().toString() != pinnedSigningId) {
+            throw new GradleException('签名与首发版不一致，无法覆盖更新。为保护已有安装，已停止打包。')
+        }
+        if (android.defaultConfig.applicationId != 'dev.shisui.ledger') {
+            throw new GradleException('包名发生变化，无法作为原应用的更新包。')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' || it.name == 'validateSigningRelease' }.configureEach {
+    dependsOn verifySigning
+}
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.09.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.core:core-ktx:1.17.0'
+    implementation 'androidx.biometric:biometric:1.1.0'
+    implementation "androidx.fragment:fragment:1.8.9"
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.4'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}
