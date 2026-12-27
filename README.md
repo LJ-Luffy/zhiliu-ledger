@@ -44,7 +44,9 @@ cd zhiliu-ledger
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-开发版位于 `app/build/outputs/apk/debug/app-debug.apk`，包名以 `.debug` 结尾，与正式版分开存储。构建开发版无需项目的发布密钥。[开发与测试说明](CONTRIBUTING.md) · [报告安全问题](SECURITY.md)
+开发版位于 `app/build/outputs/apk/debug/app-debug.apk`，包名以 `.debug` 结尾，与正式版分开存储。需要自己签名时，可运行 `./gradlew :app:assembleStandalone` 生成[独立版](CONTRIBUTING.md#自行签名的独立版)。这两种构建均不需要项目的发布密钥。
+
+[开发与测试说明](CONTRIBUTING.md) · [报告安全问题](SECURITY.md)
 
 ## 许可证
 

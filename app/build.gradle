@@ -42,6 +42,14 @@ android {
             applicationIdSuffix '.debug'
             versionNameSuffix '-dev'
         }
+        // For independent distributors. Never sign this variant with the official key.
+        standalone {
+            initWith release
+            signingConfig = null
+            applicationIdSuffix '.standalone'
+            versionNameSuffix '-standalone'
+            matchingFallbacks = ['release']
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -42,8 +42,28 @@ adb shell am instrument -w -e count 10000 dev.shisui.ledger.debug.test/dev.shisu
 - 不在日志中记录通知原文或账目。不要提交本机路径、密码、签名、数据库、备份或真实截屏。
 - 提交合并请求时说明复现步骤、改动范围、运行过的测试和未覆盖的设备。界面改动可附虚构数据截图。
 
-## 发布与独立分发
+## 自行签名的独立版
 
-正式发布任务会核对首发证书和包名，缺少原签名时主动停止。此检查用于保护已有安装的覆盖更新。发布私钥不随仓库分发。
+`main` 分支在 1.2.0 发布后新增了 `standalone` 构建类型。它沿用正式版的代码优化和资源压缩，输出未签名 APK。使用时无需修改正式发布检查。
 
-如果维护独立分支并向他人分发，请为自己的应用选择独立的应用标识、显示名称和长久保存的签名。在自己的分支相应调整 [Gradle 签名与标识检查](app/build.gradle) 和 [发布脚本](tools/release.sh)，保留项目及第三方许可声明。不要让用户卸载现有应用来解决签名冲突。
+| 构建类型 | 默认应用标识 | 适用场景 |
+| --- | --- | --- |
+| `debug` | `dev.shisui.ledger.debug` | 本地调试和设备测试 |
+| `standalone` | `dev.shisui.ledger.standalone` | 使用自己的证书签名和维护 |
+| `release` | `dev.shisui.ledger` | 原应用更新，核对首发证书和包名 |
+
+在项目根目录运行以下命令。签名示例使用 Android SDK Build Tools，请将 `/path/to/your-release.jks` 换成自己的密钥库路径，按工具提示输入密码。原始密钥和密码应保存在仓库外。
+
+```sh
+./gradlew :app:assembleStandalone
+apk=app/build/outputs/apk/standalone/app-standalone-unsigned.apk
+zipalign -c -P 16 4 "$apk"
+apksigner sign --ks /path/to/your-release.jks --out app-standalone.apk "$apk"
+apksigner verify --print-certs app-standalone.apk
+```
+
+可查阅 Android 的[签名指南](https://developer.android.com/studio/publish/app-signing)、[对齐检查](https://developer.android.com/tools/zipalign)和 [apksigner 说明](https://developer.android.com/tools/apksigner)。
+
+对外分发自己的版本时，建议先在 [standalone 配置](app/build.gradle)中选择专用的应用标识后缀，并调整[显示名称](app/src/standalone/res/values/strings.xml)。后续更新保持相同标识与签名，递增版本号，并保留项目及第三方许可声明。不同包名的账本相互独立，需要迁移时请先[导出加密备份](docs/使用指南.md#换机与更新)。
+
+原项目的[发布脚本](tools/release.sh)仅用于已有正式版的覆盖更新。缺少原签名会主动停止。不要让用户卸载现有应用来解决签名冲突。
