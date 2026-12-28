@@ -95,7 +95,12 @@ data class Entry(
     val deleted: Long = 0,
     val modified: Long = now(),
     val distinct: Boolean = false,
-    val account: String = ""
+    val account: String = "",
+    // Optional receipt evidence. Older backups omit all three. The app never
+    // stores an Android notification key or a payment reference in plain text.
+    val rail:String = "",            // Wallet named alongside a funding bank
+    val deliveryKey:String = "",     // Android slot/time when trade also depends on an ID or merchant
+    val orderKey:String = ""         // Explicit merchant order or refund reference, hashed
 ) {
     val active get() = deleted == 0L
     val posted get() = active && review.isEmpty() && parent.isEmpty()
@@ -127,7 +132,7 @@ data class Entry(
     }
     fun matches(query:String,accountName:String):Boolean = query.isBlank() ||
         name.contains(query,true) || category.contains(query,true) || memo.contains(query,true) ||
-        kind.label.contains(query,true) || source.contains(query,true) || via.contains(query,true) ||
+        kind.label.contains(query,true) || source.contains(query,true) || via.contains(query,true) || rail.contains(query,true) ||
         (via==WECHAT && source in bankSources && "财付通".contains(query)) ||
         accountName.contains(query,true) || (query.any { it.isDigit() } &&
             (at.displayDate().contains(query) || money(amount,false).contains(query.replace(",",""))))
@@ -141,7 +146,8 @@ data class Entry(
         require(who.length <= 80 && memo.length <= 500 && via.length <= 60 && review.length <= 90)
         require(account.isEmpty() || validAccount(account))
         require(parent.isEmpty() || (parent != id && parent.length == 36 && review.isEmpty()))
-        require(event.validDigest() && trade.validDigest())
+        require(event.validDigest() && trade.validDigest() && deliveryKey.validDigest() && orderKey.validDigest())
+        require(rail.length<=50)
         return this
     }
 }
@@ -202,6 +208,7 @@ data class Ledger(val entries: List<Entry> = emptyList(), val profile: Profile =
         if(entry.account.isNotBlank()) return entry.account
         // Only a named funding bank, or a linked bank receipt, takes priority over the wallet.
         fun bank(e:Entry): String?=when {
+            e.source=="工银融e联" -> "工商银行"
             bankName(e.source)!=null ->e.source
             bankName(e.via)!=null ->e.via
             else ->null

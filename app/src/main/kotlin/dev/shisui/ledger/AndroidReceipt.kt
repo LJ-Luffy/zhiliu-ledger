@@ -4,6 +4,11 @@ import android.app.Notification
 import android.os.Build
 import android.os.Bundle
 
+// Notification.Builder can silently truncate individual fields at 1,024
+// UTF-16 units. This also occurs on patched older releases, with no marker
+// to distinguish a cut from an exact fit. Other builds allow longer fields.
+private const val SYSTEM_CLIP_BOUNDARY=1024
+
 /** The listener and on-device fixtures share the same Android extras reader.
  * Work only on this callback. No active notification lookup or message history. */
 internal fun Notification.toReceipt(source:String,origin:String,posted:Long,key:String,start:Long,
@@ -16,7 +21,18 @@ internal fun Notification.toReceipt(source:String,origin:String,posted:Long,key:
     if(`when` in 1 until start)return skip(DeliveryStatus.BEFORE_START)
     val data=extras ?: return skip(DeliveryStatus.UNREADABLE)
     if(Build.VERSION.SDK_INT>=28 && data.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION))return null
-    fun part(field:String,limit:Int=1200)=data.getCharSequence(field)?.take(limit)?.toString().orEmpty()
+    // A clipped field might lose a rejection/OTP suffix or half of a price.
+    // Inspect length before conversion and fail closed instead of booking a prefix.
+    var overLimit=false
+    fun read(value:CharSequence?,limit:Int):String {
+        if(value==null)return ""
+        if(value.length>limit || value.length==SYSTEM_CLIP_BOUNDARY) {
+            overLimit=true
+            return ""
+        }
+        return value.toString()
+    }
+    fun part(field:String,limit:Int=2400)=read(data.getCharSequence(field),limit)
     @Suppress("DEPRECATION")
     val messages=data.getParcelableArray(Notification.EXTRA_MESSAGES)
     val message=if(messages.isNullOrEmpty())null else {
@@ -24,13 +40,14 @@ internal fun Notification.toReceipt(source:String,origin:String,posted:Long,key:
         if(Build.VERSION.SDK_INT>=30) {
             val item=Notification.MessagingStyle.Message.getMessagesFromBundleArray(arrayOf(last))
                 .lastOrNull() ?: return skip(DeliveryStatus.UNREADABLE)
-            LatestMessage(item.text?.take(1600)?.toString().orEmpty(),
-                item.senderPerson?.name?.take(160)?.toString().orEmpty(),item.timestamp)
+            LatestMessage(read(item.text,2400),
+                read(item.senderPerson?.name,160),item.timestamp)
         } else {
-            LatestMessage(last.getCharSequence("text")?.take(1600)?.toString().orEmpty(),
-                last.getCharSequence("sender")?.take(160)?.toString().orEmpty(),last.getLong("time",0))
+            LatestMessage(read(last.getCharSequence("text"),2400),
+                read(last.getCharSequence("sender"),160),last.getLong("time",0))
         }
     }
+    if(overLimit)return skip(DeliveryStatus.TOO_LONG)
     if(message!=null) {
         if(message.time in 1 until start)return skip(DeliveryStatus.BEFORE_START)
         if(message.text.isBlank())return skip(DeliveryStatus.UNREADABLE)
@@ -41,10 +58,11 @@ internal fun Notification.toReceipt(source:String,origin:String,posted:Long,key:
         expandedTitle=part(Notification.EXTRA_TITLE_BIG,160),
         text=part(Notification.EXTRA_TEXT),
         expanded=part(Notification.EXTRA_BIG_TEXT),
-        lastLine=lines?.lastOrNull()?.take(1600)?.toString().orEmpty(),
+        lastLine=read(lines?.lastOrNull(),2400),
         lineCount=lines?.size ?: 0,
         message=message,
         fallback=part(Notification.EXTRA_SUB_TEXT)
     )
+    if(overLimit)return skip(DeliveryStatus.TOO_LONG)
     return fields.notice(source,origin,posted,`when`,key,start,limitSms,expandedSmsSince)
 }

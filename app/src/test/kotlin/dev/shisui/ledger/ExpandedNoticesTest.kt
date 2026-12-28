@@ -39,13 +39,13 @@ class ExpandedNoticesTest {
             val body="您尾号6789的借记卡通过快捷支付支出人民币1,099.66元，余额123,456.78元"
             expect(app.name,"动账提醒",body,Kind.OUT,109966)
             expect(app.name,"账户变动通知","您账户存入 589.01 元，可用余额 8,999.60 元",Kind.IN,58901)
-            expect(SMS,"信息","【${app.name}】$body",Kind.OUT,109966,app.name)
+            expect(SMS,"信息","【${app.name}】$body",Kind.OUT,109966,app.institution)
             if(app.number.isNotEmpty()) {
-                expect(SMS,app.number,body,Kind.OUT,109966,app.name)
-                expect(SMS,"+86${app.number}",body,Kind.OUT,109966,app.name)
-                expect(SMS,"${app.name}(${app.number})",body,Kind.OUT,109966,app.name)
+                expect(SMS,app.number,body,Kind.OUT,109966,app.institution)
+                expect(SMS,"+86${app.number}",body,Kind.OUT,109966,app.institution)
+                expect(SMS,"${app.name}(${app.number})",body,Kind.OUT,109966,app.institution)
             }
-            expect(ALIPAY,"支付成功","实付18.88元，付款方式：${app.name}储蓄卡(1234)",Kind.OUT,1888,app.name)
+            expect(ALIPAY,"支付成功","实付18.88元，付款方式：${app.name}储蓄卡(1234)",Kind.OUT,1888,app.institution)
         }
         assertNull(parse(SMS,"95588","【农业银行】支出人民币 13.55元"))
         assertNull(parse(SMS,"133123495588","【工商银行】消费人民币 13.55元"))

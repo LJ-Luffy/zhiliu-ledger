@@ -5,8 +5,8 @@ plugins {
 }
 def keys = new File(System.getProperty('user.home'), '.local/share/shisui-ledger/signing')
 def legacy = providers.gradleProperty('legacyFixture').isPresent()
-def code = legacy ? 1 : 9
-def versionLabel = legacy ? '0.9.0' : '1.2.1'
+def code = legacy ? 1 : 10
+def versionLabel = legacy ? '0.9.0' : '1.2.2'
 
 android {
     namespace 'dev.shisui.ledger'
@@ -20,6 +20,8 @@ android {
         testInstrumentationRunner 'dev.shisui.ledger.LedgerBench'
         buildConfigField 'int', 'SCHEMA', legacy ? '1' : '2'
     }
+    // One set of fictional receipts for host and Android. Never ship these in an app APK.
+    sourceSets.androidTest.assets.srcDir('src/test/resources')
     signingConfigs {
         localRelease {
             if (new File(keys, 'release.p12').isFile()) {

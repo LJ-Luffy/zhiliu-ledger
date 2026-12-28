@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal enum class DeliveryStatus(val label:String, val check:Boolean=false) {
     BOOKED("已记账"), PAIRED("已合并"), REVIEW("待确认",true), REPEAT("重复通知"),
     HIDDEN("内容已隐藏，请核对账单",true), UNREADABLE("没有可读正文",true),
+    TOO_LONG("通知过长，无法核对完整内容",true),
     INCOMPLETE("未识别为完成的交易"), UNSETTLED("退款未确认到账"),
     CHECK_BANK("未确认收支，请核对银行账单",true),
     SUMMARY("分组摘要，单条通知另行处理"), AMBIGUOUS("多条消息无法区分，请核对",true),

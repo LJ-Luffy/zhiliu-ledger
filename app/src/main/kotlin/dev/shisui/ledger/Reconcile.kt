@@ -13,14 +13,19 @@ private fun Entry.sameIdentity(other: Entry) = id == other.id ||
     (trade.isNotEmpty() && trade == other.trade && kind == other.kind && amount == other.amount)
 private const val NEAR_NOTICE="与另一条收支相近，可能是同一笔"
 private val Entry.bank get()=bankName(source) ?: bankName(via)
-private val Entry.wallet get()=source.takeIf { it in walletSources } ?: via.takeIf { it in walletSources }
+private val Entry.cardFeed get()=source==UNION && rail==CARD_RAIL
+private val Entry.wallet get()=if(cardFeed)null else source.takeIf { it in walletSources }
+    ?: via.takeIf { it in walletSources } ?: rail.takeIf { it in walletSources }
+private fun Entry.sharedOrder(other:Entry)=orderKey.isNotBlank() && orderKey==other.orderKey
 
 private fun Entry.isCounterpart(other: Entry): Boolean {
     if (source == other.source || kind != other.kind || amount != other.amount || amount == 0L) return false
-    if (abs(at-other.at)>120_000L) return false
+    if (orderKey.isNotBlank() && other.orderKey.isNotBlank() && orderKey!=other.orderKey) return false
+    if (abs(at-other.at) > (if(sharedOrder(other))86_400_000L else 120_000L))return false
     if (bank!=null && other.bank!=null && bank!=other.bank) return false
-    if (wallet!=null && other.wallet!=null && wallet!=other.wallet) return false
-    if (who.isNotEmpty() && other.who.isNotEmpty() && who != other.who &&
+    val sameTransitProvider=(source=="小米智能卡" && other.source=="小米钱包" || source=="小米钱包" && other.source=="小米智能卡")
+    if(wallet!=null && other.wallet!=null && wallet!=other.wallet && !sameTransitProvider)return false
+    if (!sharedOrder(other) && who.isNotEmpty() && other.who.isNotEmpty() && who != other.who &&
         !who.contains(other.who) && !other.who.contains(who) && who !in walletSources && other.who !in walletSources) return false
     if (source in orderSources || other.source in orderSources) {
         val partner=if(source in orderSources)other.source else source
@@ -30,17 +35,29 @@ private fun Entry.isCounterpart(other: Entry): Boolean {
         val partner=if(source in merchantSources)other.source else source
         return partner in walletSources || partner in bankSources
     }
+    // A UnionPay card alert can be a mirror of a WeChat or Alipay debit.
+    // A missing bank/merchant/reference only permits review, never a blind merge.
+    if(source in walletSources && other.source in walletSources)return cardFeed || other.cardFeed ||
+        sameTransitProvider
     return (source in walletSources && other.source in bankSources) ||
         (other.source in walletSources && source in bankSources) ||
         (source in bankSources && other.source in bankSources &&
             (source == SMS || other.source == SMS || bank==other.bank))
 }
 private fun Entry.corroborates(other:Entry) =
-    via==other.source || other.via==source || (bank!=null && bank==other.bank) ||
+    sharedOrder(other) || via==other.source || other.via==source ||
+        rail==other.source || other.rail==source || (bank!=null && bank==other.bank) ||
         (who.isNotBlank() && who==other.who)
 
-private fun Ledger.matches(entry:Entry):List<Entry> = posted.filter { root->
-    entry.isCounterpart(root) && evidence[root.id].orEmpty().all { entry.isCounterpart(it) }
+private fun Ledger.matches(entry:Entry):List<Entry> {
+    val candidates=posted.filter { root->
+        entry.isCounterpart(root) && evidence[root.id].orEmpty().all { entry.isCounterpart(it) }
+    }
+    if(candidates.size<2 || entry.orderKey.isEmpty())return candidates
+    // An explicit merchant order outranks a nearby purchase with no reference.
+    return candidates.filter { root->
+        entry.sharedOrder(root) || evidence[root.id].orEmpty().any { entry.sharedOrder(it) }
+    }.ifEmpty { candidates }
 }
 private fun Ledger.isConfirmedBy(entry:Entry,root:Entry)=
     entry.corroborates(root) || evidence[root.id].orEmpty().any { entry.corroborates(it) }
@@ -83,25 +100,64 @@ private fun Ledger.resolveReceipts(rootId:String):Ledger {
     return if(resolved.isEmpty())this else change(current,*resolved.toTypedArray())
 }
 
+private val groupedSmsTag=Regex("""(\|com\.android\.messaging:sms:):\d+(?=\|)""")
+
+/** v1.2.1 hashed the displayed merchant into the event, and the Android
+ * grouping key into SMS events. Reproduce those exact digests from the new
+ * callback only. Never infer an old match by date, price or merchant alone. */
+private fun Notice.previousBankEvents(row:Entry):Set<String> {
+    if(source !in bankSources || issued<=0L || body.isBlank())return emptySet()
+    val raw=(title.normalized()+" "+BankReceipts.joinWrappedWords(body.normalized())).trim()
+    val single=if(source==SMS)groupedSmsTag.replace(key) { it.groupValues[1] } else key
+    val names=setOf(row.who,"",PaymentParser.previousMerchant(raw))
+    return buildSet {
+        for(oldKey in setOf(key,single))for(name in names) {
+            val candidate=digest(listOf(source,oldKey,issued,row.kind.name,row.amount.takeIf { it>0 },name,raw).joinToString("|"))
+            if(candidate!=row.event)add(candidate)
+        }
+    }
+}
+
 /** Some apps update a short notification in place. An exact reference lets a later,
  * complete receipt fill its own placeholder without guessing from the time or amount. */
 fun Ledger.capture(notice: Notice): Capture? {
     val fresh=PaymentParser.parse(notice,profile) ?: return null
+    val previousEvents=if(entries.isEmpty())emptySet() else notice.previousBankEvents(fresh)
+    if(previousEvents.isNotEmpty())entries.firstOrNull { it.event in previousEvents }?.let {
+        return Capture(this,ResultTag.REPEAT,it.id)
+    }
     if(fresh.trade.isEmpty()) return record(fresh)
-    val blankRef=notice.postedReference("")
-    val namedRef=notice.postedReference(fresh.who)
+    val scope=notice.bankScope(fresh.via)
+    val blankRef=notice.postedReference(scope)
+    val namedRef=if(fresh.who.isBlank())blankRef else notice.postedReference(fresh.who+scope)
     // 1.2.0 could treat 快捷 as part of the channel name. Reposts across
     // an upgrade still refer to the same receipt. Do not rewrite an old row.
     val legacyRef=if(fresh.source in bankSources && fresh.who.isBlank() &&
         "财付通快捷支付" in BankReceipts.joinWrappedWords(notice.body.normalized()))
         notice.postedReference("财付通快捷") else ""
-    val prior=entries.singleOrNull { old->
+    val deliveries=entries.asSequence().filter { old->
         old.automatic && old.source==fresh.source && old.kind==fresh.kind &&
             old.trade.isNotBlank() && old.at<=fresh.at && fresh.at-old.at<=120_000L &&
-            (old.trade==fresh.trade || old.trade==blankRef || old.trade==namedRef || old.trade==legacyRef) &&
+            (old.source!=SMS || old.via==fresh.via) &&
+            (old.trade==fresh.trade || old.trade==blankRef || old.trade==namedRef || old.trade==legacyRef ||
+                (old.deliveryKey.isNotBlank() && old.deliveryKey==blankRef && fresh.trade==namedRef)) &&
             (old.amount==0L || fresh.amount==0L || old.amount==fresh.amount) &&
             (old.who.isBlank() || fresh.who.isBlank() || old.who==fresh.who)
-    } ?: return record(fresh)
+    }.take(2).toList()
+    if(deliveries.size>1) {
+        // Two numbered transactions can reuse an Android notification slot.
+        // A later, shortened message cannot identify either of them.
+        return record(fresh.copy(review="同一通知对应多笔交易，请核对"))
+    }
+    val prior=deliveries.singleOrNull()
+    if(prior==null) {
+        // Only an explicit reference can contradict a previous amount. Updating
+        // a reusable Android slot with another price is normal for bank apps.
+        if(fresh.amount>0 && fresh.trade!=namedRef && entries.any {
+            it.automatic && it.trade==fresh.trade && it.kind==fresh.kind && it.amount>0 && it.amount!=fresh.amount
+        }) return record(fresh.copy(review="同一交易编号的金额不一致，请核对"))
+        return record(fresh)
+    }
     if(!prior.active || prior.modified!=prior.at || prior.distinct || prior.parent.isNotEmpty() || fresh.amount==0L ||
         (prior.trade==legacyRef && prior.amount>0))
         return Capture(this,ResultTag.REPEAT,prior.id)
@@ -110,7 +166,9 @@ fun Ledger.capture(notice: Notice): Capture? {
     val via=prior.via.ifBlank { fresh.via }
     if(prior.amount>0) {
         val orderRef=if(fresh.trade!=namedRef)fresh.trade else prior.trade
-        val improved=prior.copy(who=who,category=category,via=via,trade=orderRef)
+        val improved=prior.copy(who=who,category=category,via=via,trade=orderRef,
+            rail=prior.rail.ifBlank { fresh.rail },deliveryKey=prior.deliveryKey.ifBlank { fresh.deliveryKey },
+            orderKey=prior.orderKey.ifBlank { fresh.orderKey })
         if(prior==improved)return Capture(this,ResultTag.REPEAT,prior.id)
         val changed=change(improved)
         // An expanded notice can add the missing bank or merchant on either
@@ -135,6 +193,12 @@ fun Ledger.record(entry: Entry): Capture {
     entry.checkValid()
     entries.firstOrNull { it.sameIdentity(entry) }?.let { return Capture(this,ResultTag.REPEAT,it.id) }
     if (entry.review.isNotEmpty()) return Capture(change(entry),ResultTag.REVIEW,entry.id)
+    // Store and wallet reference the same order but may report pre- and
+    // post-discount prices. Never count both or silently replace either one.
+    if(entry.orderKey.isNotEmpty() && entries.any {
+            it.active && it.automatic && it.kind==entry.kind && it.amount>0 && it.amount!=entry.amount &&
+                entry.sharedOrder(it) && abs(entry.at-it.at)<=86_400_000L
+        })return Capture(change(entry.copy(review="同一订单出现不同金额，请核对")),ResultTag.REVIEW,entry.id)
     val candidates = matches(entry)
     val match = candidates.singleOrNull()
     if (match!=null && isConfirmedBy(entry,match)) {
@@ -165,11 +229,12 @@ fun Entry.differences(other:Entry) = buildList {
     if(who!=other.who) add("商户或对方")
     if(memo!=other.memo) add("备注")
     if(at!=other.at) add("时间")
-    if(source!=other.source || via!=other.via) add("来源")
+    if(source!=other.source || via!=other.via || rail!=other.rail) add("来源")
     if(account!=other.account) add("记入账户")
     if(deleted!=other.deleted) add("删除状态")
     if(review!=other.review || distinct!=other.distinct) add("确认状态")
-    if(parent!=other.parent || event!=other.event || trade!=other.trade) add("通知关联")
+    if(parent!=other.parent || event!=other.event || trade!=other.trade ||
+        deliveryKey!=other.deliveryKey || orderKey!=other.orderKey) add("通知关联")
 }
 
 /**
@@ -182,10 +247,13 @@ fun Ledger.planMerge(incoming: Ledger): MergePlan {
     val events = HashMap<String,Entry>()
     val references = HashMap<Triple<String,Kind,Long>,Entry>()
     val timeline = TreeMap<Long,MutableList<Entry>>()
+    val localOrders=HashMap<String,MutableList<Entry>>()
     fun index(e: Entry, local: Boolean) {
         if (e.event.isNotEmpty()) events[e.event] = e
         if (e.trade.isNotEmpty()) references[Triple(e.trade,e.kind,e.amount)] = e
         if (local && e.posted && e.automatic) timeline.getOrPut(e.at) { ArrayList() }.add(e)
+        if(local && e.active && e.automatic && e.orderKey.isNotEmpty())
+            localOrders.getOrPut(e.orderKey) { ArrayList() }.add(e)
     }
     entries.forEach { index(it, true) }
     val conflicts = mutableListOf<Pair<Entry,Entry>>()
@@ -224,7 +292,10 @@ fun Ledger.planMerge(incoming: Ledger): MergePlan {
                         (row.isCounterpart(e) || (row.source==e.source && row.who==e.who && abs(row.at-e.at)<=30_000L))
                 }
             }
-            if (near) {
+            val sameOrder=localOrders[row.orderKey].orEmpty().any {
+                it.kind==row.kind && abs(it.at-row.at)<=86_400_000L
+            }
+            if (near || sameOrder) {
                 check++
                 append = row.copy(review="与本机自动记录相近，请核对")
             }

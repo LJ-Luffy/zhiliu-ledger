@@ -19,30 +19,44 @@ internal object BankReceipts {
     private const val day = """(?:0?[1-9]|[12]\d|3[01])"""
     private const val date = """(?:\d{4}年)?(?:${month}月${day}日|$month[-/]$day)"""
     private const val time = """(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?"""
-    private const val price = """(?:人民币|RMB|CNY|¥)?(?:\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.\d{1,2})?(?:元|圆)"""
+    private const val price = ReceiptAmounts.PRICE
     private const val extra = """(?:[,;。](?:账户余额|可用余额|余额|原支付金额|原交易金额|原订单金额)[:为]?$price){0,3}"""
-    private const val start = """$account(?:于|在)($date\s*$time)(?:在|通过|经由)"""
-    private val opening=Regex(start)
-    private val startsReceipt=Regex("""^(?:[【\[][^】\]]{2,18}[】\]])?$start""")
+    private const val start = """$account(?:于|在)($date\s*在?$time)(?:在|通过|经由)"""
+    private const val stamp="""(?:$date|${day}日)\s*在?(?:$time|(?:[01]?\d|2[0-3])时[0-5]?\d分)"""
+    private val movementTime=Regex(stamp)
+    // A displayed timestamp is only an additional discriminator within an exact
+    // Android key + when. Never match two different notifications by the minute.
+    fun timestamp(body:String):String?=movementTime.find(body)?.value?.replace(" ","")
+    private const val datedAccount="""(?:贵)?$account(?:于|在)?$stamp"""
+    private val lastDigits=Regex(
+        """(?:尾号(?:为)?|账户|帐户|账号|信用卡|储蓄卡|借记卡)[ (]*[*×xX•]{0,12}(\d{4})(?!\d)"""
+    )
+    // Only contributes to a key + millisecond scoped digest. Never used as a
+    // stand-alone identifier and never stored as a suffix or a stable card hash.
+    fun discriminator(body:String):String=lastDigits.find(body)?.groupValues?.get(1).orEmpty()
+
+    private val opening=Regex(datedAccount)
+    private val startsReceipt=Regex("""^(?:[【\[][^】\]]{2,18}[】\]])?$datedAccount""")
     private val postingPattern = Regex(
         """^(?:[【\[][^】\]]{2,18}[】\]])?$start""" +
-        """([^,;。!?:¥【】\[\]\s]{1,36}?)(快捷支付退款|支付退款|消费退款|快捷支付|退款)[:为]?$price$extra[。.!]?$"""
+        """((?:【[^【】,;。!?]{1,72}】|\[[^\[\],;。!?]{1,72}\]|"[^",;。!?]{1,72}"|[^,;。!?:¥【】\[\]\s]{1,36}?))""" +
+        """(?:发生)?(快捷支付退款|支付退款|消费退款|快捷支付扣款|快捷支付|退款)[:,为]?$price$extra[。.!]?(?:【[^】]{2,16}】)?$"""
     )
     private val uncertainRail = Regex("""申请|预估|预计|预订|即将|提交|审核|等待|正在|未|待|活动|优惠|尝试|进度|办理|请求|可以|可获|可退|拟|将于|示例|测试""")
     private val gaps = Regex("""(?<!\d)\s+|\s+(?!\d)""")
 
     // "预计一个工作日内到账" is a forecast even though it contains 到账.
     private val notFinal = Regex(
-        """预计|预估|申请中|已申请|申请已|提交申请|已提交|将在|将(?:原路)?(?:退回|退还|返回|退至|到账|入账)|""" +
+        """预计|预估|申请中|已申请|申请已|提交申请|已提交|将在|将收到|即将|将(?:原路)?(?:退回|退还|返回|退至|到账|入账)|""" +
         """会在|(?:工作)?日内(?:退回|退还|到账|入账)|等待|待确认|待银行|待退|尚未|未退|未完成|未到账|未入账|""" +
         """处理中|正在处理|正在退|退款中|退回中|退还中|退款审核|审核中|退款进度|退款通知设置|""" +
         """(?:[0-9一二三四五六七八九十两几]+个?)(?:工作日|日|天|小时|分钟)(?:内|后|左右)?(?:原路)?(?:退回|退还|到账|入账)|""" +
-        """到账以|以实际到账|可申请|可退款|待审批|已发起|在途|受理中|已受理|退还失败|仅为示例"""
+        """到账以|以实际到账|可申请|可退款|可退回|或将|将会|发起退款|申请退回|未成功|待审批|已发起|在途|受理中|已受理|退还失败|仅为示例"""
     )
     fun isUnsettled(text:String):Boolean =
-        ("退款" in text || "退回" in text || "退还" in text || "退至" in text) && notFinal.containsMatchIn(text)
+        ("退" in text || "冲正" in text) && notFinal.containsMatchIn(text)
 
-    private val movement = Regex("""(?:快捷支付|支付退款|消费退款|交易金额|已支付|账户支出|入账|支出|收入|转入|消费|退款)[^,。;]{0,16}?(?:元|圆|¥|CNY|RMB)""")
+    private val movement = Regex("""(?:快捷支付|支付退款|消费退款|交易金额|已支付|账户支出|入账|支出|收入|转入|转出|转存|转支|消费|退款|扣款)[^。;]{0,36}?(?:元|圆|¥|CNY|RMB|人民币)""")
     fun hasMovement(line:String):Boolean {
         val text=joinWrappedWords(line.normalized())
         return text.any { it.isDigit() } && movement.containsMatchIn(text)
@@ -54,14 +68,36 @@ internal object BankReceipts {
     // This looser test may only help isolate a line or display a diagnostic.
     // It must never authorize a booking, e.g. for "退款处理中".
     fun looksLikePosting(body:String):Boolean = body.length>=14 &&
-        startsReceipt.containsMatchIn(gaps.replace(body,""))
+        startsReceipt.containsMatchIn(gaps.replace(body,"")) && hasMovement(body)
 
-    fun multiplePostings(body:String):Boolean = body.length>35 &&
+    fun multiplePostings(body:String):Boolean = body.length>27 &&
         opening.findAll(gaps.replace(body,"")).take(2).count()==2
+
+    // Many bank alerts omit 成功. Only accept a compact, delimited
+    // posting with its own account and action. A generic 退款提醒 is not enough.
+    private val bankReturn=Regex(
+        """^(?:[【\[][^】\]]{2,18}[】\]])?(?:您(?:的)?)?(?:尾号(?:为)?)?$tail(?:的)?(?:储蓄卡|银行卡|借记卡|账户|卡)""" +
+        """(?:收到[^,。:;!?\s]{0,30}|支付宝|财付通|微信支付|银联)(?:支付)?退款$price[。!]?(?:【[^】]{2,16}】)?$"""
+    )
+    private val transferOut=Regex("""(?:实时转至他行|完成转支交易|完成跨行转支|完成支付交易|完成代扣交易)\s*[:为]?\s*(?:人民币|CNY|RMB|¥|[\d\-])""")
+    private val transferIn=Regex("""(?:完成转存交易|向您(?:的)?尾号[*×xX•\d]{4,16}(?:的)?(?:账户|卡)完成(?:代付|转账)交易)\s*[:为]?\s*(?:人民币|CNY|RMB|¥|\d)""")
+    private val cardSpend=Regex("""(?:信用卡|储蓄卡|账户|尾号[*×xX•\d]{4,16}卡)[^,;。!?]{0,40}消费\s*[\d,]+(?:\.\d+)?人民币""")
+    private val creditRepayment=Regex("""信用卡(?:卡号)?(?:\(?尾号)?[*×xX•\d]{0,16}\)?[^。;!?,]{0,25}?(?:还款|存入|转入(?:人民币|RMB|CNY|¥|\d))""")
+
+    fun isRepayment(s:String):Boolean =
+        creditRepayment.containsMatchIn(s) || "账单欠款" in s || "还清账单" in s ||
+            "支出(还款" in s || "支出(信用卡还款" in s
+
+    fun statementKind(s:String):Kind? = when {
+        "退货存入" in s || ("退款" in s && bankReturn.matches(gaps.replace(s,""))) -> Kind.REFUND
+        transferIn.containsMatchIn(s) -> Kind.IN
+        transferOut.containsMatchIn(s) || cardSpend.containsMatchIn(s) -> Kind.OUT
+        else -> null
+    }
 
     fun posting(body:String):Posting? {
         if(body.length !in 14..360 || ("退款" !in body && "快捷支付" !in body))return null
-        val match=postingPattern.matchEntire(gaps.replace(body,"")) ?: return null
+        val match=postingPattern.matchEntire(gaps.replace(body,"").replace('〖','【').replace('〗','】')) ?: return null
         if(uncertainRail.containsMatchIn(match.groupValues[2]))return null
         val kind=if(match.groupValues[3].endsWith("退款"))Kind.REFUND else Kind.OUT
         return Posting(kind,match.groupValues[1].replace(" ",""))

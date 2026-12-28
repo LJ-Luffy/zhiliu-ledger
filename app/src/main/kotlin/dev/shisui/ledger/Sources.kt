@@ -14,12 +14,15 @@ data class Source(
     val isBank get()=group==SourceGroup.BANK || group==SourceGroup.CREDIT
     val isOrder get()=group in orderGroups
     val old get()=name in originalSources
-    val searchTerms by lazy { listOf(name,aliases,number,group.label,id,institution).joinToString(" ") }
+    val searchTerms by lazy {
+        (listOf(name,aliases,number,group.label,id,institution)+bankRoutes[name].orEmpty()).joinToString(" ")
+    }
     fun matches(input:String)=input.trim().split(' ').all { word -> searchTerms.contains(word,true) }
     val defaultOn get()=group.direct && name!=QQ_PAY
 }
 
 const val SMS_ID="@bank-sms"
+internal const val CARD_RAIL="银行卡"
 const val QQ_PAY="QQ钱包"
 private val originalSources=setOf(WECHAT,ALIPAY,CMB,BOCOM,"掌上生活","买单吧",UNION,SMS)
 private val orderGroups=setOf(SourceGroup.SHOP,SourceGroup.FOOD,SourceGroup.TRAVEL,SourceGroup.LIFE)
@@ -35,6 +38,7 @@ val sources=listOf(
     Source("com.unionpay","云闪付",SourceGroup.WALLET,"银联 unionpay ysf"),
     Source("cn.gov.pbc.dcep","数字人民币",SourceGroup.WALLET,"数币 数字钱包 ecny"),
     Source("com.jd.jrapp","京东金融",SourceGroup.WALLET,"京东支付 白条"),
+    Source("com.miui.tsmclient","小米智能卡",SourceGroup.WALLET,"小米公交 交通卡 NFC"),
     Source("com.mipay.wallet","小米钱包",SourceGroup.WALLET,"小米支付 MiPay"),
     Source("com.finshell.wallet","OPPO钱包",SourceGroup.WALLET,"欢太钱包 欧加 OPPO Pay 一加 realme"),
     Source("com.huawei.wallet","华为钱包",SourceGroup.WALLET,"华为支付 Huawei Pay"),
@@ -49,6 +53,7 @@ val sources=listOf(
     // 银行
     bank("cmb.pb","招商银行","95555","招行 一卡通 CMB"),
     bank("com.bankcomm.Bankcomm","交通银行","95559","交行 太平洋卡 BOCOM"),
+    Source("com.icbc.im","工银融e联",SourceGroup.BANK,"工银信使 融e联 ICBC","工商银行"),
     bank("com.icbc","工商银行","95588","中国工商银行 工行 ICBC"),
     bank("com.android.bankabc","农业银行","95599","中国农业银行 农行 农业银行掌上银行 ABC"),
     bank("com.chinamworld.bocmbci","中国银行","95566","中行 BOC"),
@@ -63,22 +68,22 @@ val sources=listOf(
     bank("com.cgbchina.xpt","广发银行","95508","广发信用卡 CGB"),
     bank("com.hxb.mobile.client","华夏银行","95577","HXB"),
     bank("com.czbank.mbank","浙商银行","95527","CZBank"),
-    bank("com.webank.wemoney","微众银行","","WeBank"),
+    bank("com.webank.wemoney","微众银行","95384","WeBank"),
     bank("com.mybank.android.phone","网商银行","","浙江网商银行 MYbank"),
-    bank("com.bankofbeijing.mobilebanking","北京银行","","北京银行手机银行"),
+    bank("com.bankofbeijing.mobilebanking","北京银行","95526","北京银行手机银行"),
     bank("cn.com.shbank.mper","上海银行","95594","上行"),
     bank("com.gzbank.mbank.externalpk","广州银行"),
-    bank("com.csii.tianjin.mobilebank","天津银行"),
+    bank("com.csii.tianjin.mobilebank","天津银行","956056"),
     bank("com.nbbank","宁波银行","95574","宁行"),
-    bank("cn.com.hzb.mobilebank.per","杭州银行"),
-    bank("cn.jsb.china","江苏银行"),
+    bank("cn.com.hzb.mobilebank.per","杭州银行","95398"),
+    bank("cn.jsb.china","江苏银行","95319"),
     bank("com.yt.sz.szbank","苏州银行"),
     bank("com.hsbank.mobilebank","徽商银行"),
-    bank("com.yitong.cd.mbank.android","成都银行"),
-    bank("cn.com.cqb.mobilecqcbank.per","重庆银行"),
+    bank("com.yitong.cd.mbank.android","成都银行","95507"),
+    bank("cn.com.cqb.mobilecqcbank.per","重庆银行","956023"),
     bank("com.iss.qilubank","齐鲁银行"),
     bank("com.qdccb.bank","青岛银行"),
-    bank("com.csii.zybk.ui","中原银行"),
+    bank("com.csii.zybk.ui","中原银行","95186"),
     bank("cn.com.csbank","长沙银行"),
     bank("com.hebbank.mob","河北银行"),
     bank("com.csii.xm","厦门银行"),
@@ -87,17 +92,18 @@ val sources=listOf(
     bank("com.longj.android.ljbank","龙江银行"),
     bank("com.iss.qishangbank","齐商银行"),
     bank("cn.com.msbank.mbank","蒙商银行"),
-    bank("com.huaruibank.android.hulubank","华瑞银行","","上海华瑞银行"),
-    bank("com.xwbank.ebank","新网银行","","四川新网银行"),
+    bank("com.huaruibank.android.hulubank","华瑞银行","95173","上海华瑞银行"),
+    bank("com.xwbank.ebank","新网银行","95394","四川新网银行"),
     bank("com.suning.mobile.snbank","苏商银行","","江苏苏商银行 苏宁银行"),
     bank("cn.com.bjns.mbank","北京农商银行","","北京农商行"),
-    bank("com.magicpoint.mobile.bank","重庆农商行","","重庆农村商业银行"),
+    bank("com.magicpoint.mobile.bank","重庆农商行","95389","重庆农村商业银行"),
     bank("com.cdrcbperson.mobilebank","成都农商银行"),
     bank("com.nxy.sc","四川农商银行","","四川农信"),
     bank("com.yitong.mbank","江苏农商行","","江苏农信"),
     bank("com.yitong.zjrc.mfs.android","浙江农商银行","","丰收互联 浙江农信"),
     bank("com.ahrcu.mobilebank","安徽农金","","安徽农信"),
     bank("com.sxnxs.mbank","陕西信合","","陕西农信"),
+    bank("com.hnnx.eBank.android","湖南农信","96518","湖南农商银行"),
     bank("cn.com.hbnxmbank.Android","湖北农信"),
     bank("com.crcbbank.superapp","长沙农商银行","","长沙农商"),
     // 信用卡
@@ -217,14 +223,34 @@ internal fun sourceRows(custom:Map<String,String>):List<Source> {
     }
 }
 
+// Exact alternate senders from bank service notices, including operator-specific
+// numbers. See docs/1.2/通知来源.md for sources. Do not infer a bank from the
+// last five digits of a long number, or treat an SMS sender as authentication.
+internal val bankRoutes=mapOf(
+        "农业银行" to listOf("1069095599","10690955998"),
+        "建设银行" to listOf("106980095533"),
+        "交通银行" to listOf("106980095559"),
+        "兴业银行" to listOf("106980095561","106550595561","1065795561","106590595561"),
+        "广发银行" to listOf("106980095508"),
+        "中国银行" to listOf("106980095566"),
+        "浦发银行" to listOf("106980095528","106905695528","1069402595528","1069270395528","106913595528","106934095528","1069116095528","1069039095528"),
+        "天津银行" to listOf("106980956056","1069015956056","10690007956056","1069100956056"),
+        "成都银行" to listOf("1069028995507")
+)
+
 internal object Institutions {
     private val banks=sources.filter { it.group==SourceGroup.BANK }
-    private val numbers=banks.filter { it.number.isNotEmpty() }.associate { it.number to it.name }
+    private val numbers=buildMap {
+        for(bank in banks) {
+            if(bank.number.isNotEmpty())put(bank.number,bank.institution)
+            for(number in bankRoutes[bank.name].orEmpty())put(number,bank.institution)
+        }
+    }
     private val aliases=buildMap {
         for(bank in banks) {
-            put(bank.name, bank.name)
+            put(bank.name, bank.institution)
             bank.aliases.split(' ').filter { it.length>=2 && it.all { ch->ch in '一'..'龥' } &&
-                it !in listOf("一卡通","太平洋卡","上行") }.forEach { put(it,bank.name) }
+                it !in listOf("一卡通","太平洋卡","上行") }.forEach { put(it,bank.institution) }
         }
         sources.filter { it.group==SourceGroup.CREDIT }.forEach { put(it.name,it.institution) }
     }
@@ -238,31 +264,57 @@ internal object Institutions {
         "荣耀钱包" to "荣耀钱包","vivo钱包" to "vivo钱包","三星钱包" to "三星钱包","三星智付" to "三星钱包"
     )
     private val header=Regex("""^[【\[]([^】\]]{2,16})[】\]]""")
-    private val smsNumber=Regex("""^(?:\+?86[- ]?)?(?:1069\d{0,12})?(95\d{3})$""")
+    private val footer=Regex("""[【\[]([^】\]]{2,16})[】\]][。.!]?$""")
+    private val smsNumber=Regex("""^(?:\+?86[- ]?)?((?:\(\d{2,4}\)[ -]?)?\d(?:[ -]?\d){2,15})$""")
+    private val separators=Regex("""[() \-]""")
+    private fun formattedNumber(sender:String):String? =
+        smsNumber.matchEntire(sender)?.groupValues?.get(1)?.replace(separators,"")
+
+    // Some dialling plans render 106… as (106) xxx-xxxx, or drop the leading
+    // 1 as a country code. The latter is ambiguous. Accept it only if the rest
+    // is an entire known route AND an independent bank signature agrees.
+    private fun missingPrefix(sender:String,bank:String?):String? {
+        if(bank==null || '+' in sender || sender.startsWith("86"))return null
+        val local=formattedNumber(sender) ?: return null
+        return bank.takeIf { local.startsWith("06") && "1$local" in bankRoutes[bank].orEmpty() }
+    }
     private val labelled=Regex("""^([^() ]{2,18})\s*\(([^() ]{2,18})\)$""")
     private val genericTitles=setOf("","短信","信息","消息","Messages","短信通知","新信息","新短信")
     private fun bySender(sender:String):String? {
         val name=sender.removeSuffix("短信通知").removeSuffix("信用卡中心").removeSuffix("信用卡")
-        return aliases[sender] ?: aliases[name] ?: numbers[smsNumber.matchEntire(sender)?.groupValues?.get(1)]
+        return aliases[sender] ?: aliases[name] ?: numbers[formattedNumber(sender)]
     }
     fun smsBank(title:String,body:String):String? {
-        val signed=header.find(body)?.groupValues?.get(1)?.let(::bySender)
+        val marked=body.replace('〖','【').replace('〗','】')
+        val signed=header.find(marked)?.groupValues?.get(1)?.let(::bySender)
+        // A suffix alone can be pasted into an ordinary message. It must not
+        // turn an unknown sender into a bank.
+        val footerMark=footer.find(marked) ?: if(']' in marked || '】' in marked)
+            footer.find(ReceiptTemplates.withoutAdvisory("",marked)) else null
+        val suffix=footerMark?.groupValues?.get(1)?.let(::bySender)
+        if(suffix!=null && signed!=null && suffix!=signed)return null
         if(title in genericTitles) return signed
-        val direct=bySender(title) ?: labelled.matchEntire(title)?.let {
+        val direct=bySender(title) ?: missingPrefix(title,signed ?: suffix) ?: labelled.matchEntire(title)?.let {
             val first=bySender(it.groupValues[1])
             first?.takeIf { bank->bySender(it.groupValues[2])==bank }
         } ?: return null
-        return direct.takeIf { signed==null || signed==direct }
+        return direct.takeIf { (signed==null || signed==it) && (suffix==null || suffix==it) }
     }
 
+    private val funding=Regex("""(?:付款方式|支付方式|扣款账户|付款账户|付款银行|支付卡)[:为 ]*([^,。;!]{2,38})""")
+    private val recipient=Regex("""(?:你|您)(?:已|成功)?向[^,。;!]{1,68}(?:转账|转帐|汇款|付款|支付)""")
     fun channel(source:String,content:String):String {
         if(source !in bankSources) {
-            val bank=bankMentions.findAll(content).mapNotNull { aliases[it.value] }.distinct().take(2).toList()
+            // A recipient's bank is not the payer's funding account.
+            val payment=funding.find(content)?.groupValues?.get(1) ?: recipient.replace(content," ")
+            val bank=bankMentions.findAll(payment).mapNotNull { aliases[it.value] }.distinct().take(2).toList()
             if(bank.size==1)return bank.first()
             if(bank.size>1)return ""
         }
         if(source in walletSources)return ""
-        return walletMentions.asSequence().filter { (word,_)->word in content }.map { it.value }
-            .distinct().take(2).singleOrNull().orEmpty()
+        return walletChannel(content)
     }
+    fun walletChannel(content:String)=walletMentions.asSequence()
+        .filter { (word,_)->word in content }.map { it.value }
+        .distinct().take(2).singleOrNull().orEmpty()
 }

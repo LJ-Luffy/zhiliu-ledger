@@ -28,6 +28,15 @@ internal data class NotificationFields(
             !privateChannel && expandedTitle.isNotBlank() && expandedTitle!=title -> "$title $expandedTitle"
             else ->title
         }
+        // The latest sender may be different from the conversation label. Do
+        // not give a private chat or an unknown SMS a payment service's identity.
+        if(privateChannel && !generic && !message?.sender.isNullOrBlank() &&
+            message.sender.trim()!=title.trim()) {
+            if(source!=SMS)return null
+            val current=message.text.normalized()
+            val owner=Institutions.smsBank(title.normalized(),current) ?: return null
+            if(Institutions.smsBank(message.sender.normalized(),current)!=owner)return null
+        }
         val financial=source==SMS || bySourceId[origin]?.isBank==true
         // A bank/SMS BigTextStyle update can contain earlier receipts. The short
         // field identifies the current line. Never replay the rest or guess from
@@ -39,12 +48,13 @@ internal data class NotificationFields(
             return Notice(source,"","",postTime,"",eventTime,origin,hidden=true)
         // Require independent, complete receipts. A second line can instead be
         // a security code, balance or a warning that the first line is tentative.
-        val currentLine=grouped.size>1 && compact.isNotEmpty() && compact in grouped &&
+        val currentLine=grouped.size>1 && compact.isNotEmpty() &&
+            grouped.any { it.normalized()==compact.normalized() } &&
             grouped.all { BankReceipts.looksLikePosting(it.normalized()) }
-        val summary=financial && message==null && (compact.isBlank() || previewCount.matches(compact)) &&
+        val summary=message==null && (compact.isBlank() || previewCount.matches(compact)) &&
             (expanded.isBlank() || previewCount.matches(expanded.trim()))
-        if(message==null && financial && ((!currentLine && grouped.count { BankReceipts.hasMovement(it) }>1) ||
-                (summary && lineCount>1))) {
+        if((message==null && financial && !currentLine && grouped.count { BankReceipts.hasMovement(it) }>1) ||
+                (summary && lineCount>1)) {
             return Notice(source,"","",postTime,"",eventTime,origin,ambiguous=true)
         }
         val body=when {
@@ -52,7 +62,7 @@ internal data class NotificationFields(
             // Never fall back to an older text if the newest message is an attachment.
             message!=null -> message.text.takeIf { it.isNotBlank() } ?: return null
             currentLine -> compact
-            summary && lineCount==1 -> lastLine
+            summary && financial && lineCount==1 -> lastLine
             text.isBlank() && expanded.isBlank() -> lastLine.ifBlank { if(privateChannel)"" else fallback }
             expanded.isBlank() || text.contains(expanded) -> text
             text.isBlank() || expanded.contains(text) -> expanded
@@ -62,8 +72,9 @@ internal data class NotificationFields(
         }
         if(financial && BankReceipts.multiplePostings(body.normalized()))
             return Notice(source,"","",postTime,"",eventTime,origin,ambiguous=true)
+        if(label.length>160 || body.length>2400)return null
         val limited=origin==SMS_ID && (limitSms || minOf(eventTime,postTime)<expandedSmsSince)
-        return Notice(source,label.take(160),body.take(2400),postTime,key,eventTime,origin,limited)
+        return Notice(source,label,body,postTime,key,eventTime,origin,limited)
     }
     private companion object {
         // Exact system strings only. An arbitrary chat message is not a sensitive payment.

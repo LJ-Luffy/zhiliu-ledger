@@ -39,6 +39,8 @@ class LedgerBench : Instrumentation() {
                 val receipts=File(root,"receipts")
                 check(receipts.mkdir())
                 val isolated=object:ContextWrapper(app) { override fun getNoBackupFilesDir()=receipts }
+                val cases=verifyReceiptCorpus(isolated,context)
+                line("Android receipt corpus passed ($cases samples)")
                 verifyBankNotifications(isolated)
                 line("Android bank fixtures passed, including encrypted reopen")
                 measure(Vault(ctx))

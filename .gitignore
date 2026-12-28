@@ -43,6 +43,7 @@ captures/
 # Only reviewed documentation and synthetic examples are public.
 /docs/*
 !/docs/使用指南.md
+!/docs/通知回放.md
 !/docs/验证与兼容.md
 !/docs/1.2/
 /docs/1.2/*

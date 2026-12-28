@@ -19,8 +19,13 @@ for name in aapt apksigner zipalign; do
 done
 flags=()
 if [[ "${OFFLINE:-0}" == 1 ]]; then flags+=(--offline); fi
-./gradlew --no-daemon --console=plain "${flags[@]}" :app:verifyReleaseIdentity :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+./gradlew --no-daemon --console=plain "${flags[@]}" :app:verifyReleaseIdentity :app:testDebugUnitTest :app:testStandaloneUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:assembleRelease
 apk=app/build/outputs/apk/release/app-release.apk
+contents=$(jar tf "$apk")
+if grep -Eq '(^|/)receipts\.tsv$' <<<"$contents"; then
+    echo '正式包里出现了通知测试样例' >&2
+    exit 1
+fi
 report=$("$tools/apksigner" verify --print-certs "$apk")
 expected='6156b6379af98519e1d4d24d820bff282946d20f4a02c889c28dcfe4e23b3948'
 grep -Fq "certificate SHA-256 digest: $expected" <<<"$report" || { echo '签名不匹配' >&2; exit 1; }

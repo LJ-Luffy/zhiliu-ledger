@@ -12,9 +12,17 @@
 
 Windows 下使用 `gradlew.bat`。开发版包名为 `dev.shisui.ledger.debug`，显示为「知流记账·开发」。调试时请使用模拟器或独立测试设备，不要将真实账本导入测试包。无需准备服务端、支付 API 密钥或项目发布证书。
 
+### 回放通知
+
+[回放说明和来源索引](docs/通知回放.md)列出了公开材料和测试边界。用虚构数据补充 [receipts.tsv](app/src/test/resources/receipts.tsv)。同一条样例会经过通知提取、解析、入账、重发和备份合并，新增的可入账样例还会自动派生失败、待审核和附加金额等反例。请按需在 [ReceiptSequenceTest.kt](app/src/test/kotlin/dev/shisui/ledger/ReceiptSequenceTest.kt) 中增加跨应用到达顺序和重复更新案例。
+
+```sh
+./gradlew :app:testDebugUnitTest --tests 'dev.shisui.ledger.Receipt*'
+```
+
 ### 可选的通知和设备性能测试
 
-确认 ADB 仅连接到测试设备后执行以下命令。测试器只接受开发包，使用缓存目录里的合成账本，完成后移除临时数据。它先用 [Android 原生通知样例](app/src/androidTest/kotlin/dev/shisui/ledger/BankNotificationFixtures.kt) 检查分组、隐私占位、支付与退款、重复回调和加密重开账本，再运行性能测试。样例在进程内创建，不会连接银行或投递到系统通知栏。
+确认 ADB 仅连接到测试设备后执行以下命令。测试器只接受开发包，使用缓存目录里的合成账本，完成后移除临时数据。它先用 [Android 原生通知样例](app/src/androidTest/kotlin/dev/shisui/ledger/BankNotificationFixtures.kt) 检查分组、隐私占位、支付与退款、重复回调和加密重开账本，并用同一份 TSV 在 Android 系统中回放通知字段，再运行性能测试。样例在进程内创建，不会连接银行或投递到系统通知栏。
 
 ```sh
 ./gradlew :app:installDebug :app:installDebugAndroidTest
@@ -28,7 +36,7 @@ adb shell am instrument -w -e count 10000 dev.shisui.ledger.debug.test/dev.shisu
 | 工作内容 | 入口 |
 | --- | --- |
 | 监听、授权、重连 | `AndroidServices.kt`、`AndroidReceipt.kt`、`ListenerMonitor.kt`、`ConnectionPlan.kt`、`DeliveryLog.kt` |
-| 新增来源、解析、合并相关通知 | `Sources.kt`、`NotificationFields.kt`、`BankReceipts.kt`、`PaymentParser.kt`、`Reconcile.kt` |
+| 新增来源、解析、合并相关通知 | `Sources.kt`、`NotificationFields.kt`、`BankReceipts.kt`、`ReceiptAmounts.kt`、`ReceiptTemplates.kt`、`PaymentParser.kt`、`Reconcile.kt` |
 | 持久化、备份与换机 | `Repository.kt`、`Vault.kt`、`Archive.kt`、`Transfer.kt` |
 | 统计、时段与 PDF | `Periods.kt`、`Statistics.kt`、`ReportPdf.kt` |
 | 主界面、外观和交互 | `MainActivity.kt`、`Home.kt`、`UiKit.kt`、`ThemeGallery.kt` |

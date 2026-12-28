@@ -50,6 +50,24 @@ internal fun verifyBankNotifications(context:Context) {
         .setContentText(refund).read { reasons+=it }==null)
     check(builder().setWhen(start-1).setContentText(debit).read { reasons+=it }==null)
     check(reasons==listOf(DeliveryStatus.SUMMARY,DeliveryStatus.BEFORE_START))
+    // Some Android versions cut this before the app receives the failure suffix.
+    // Include an exact fit to exercise that path even on older, unpatched images.
+    val edge=debit.padEnd(1024,'。')
+    check(builder().setContentText(edge.dropLast(1)).read()?.body==edge.dropLast(1))
+    fun Notification.Builder.checkTooLong() {
+        val skipped=mutableListOf<DeliveryStatus>()
+        check(read { skipped+=it }==null)
+        check(skipped==listOf(DeliveryStatus.TOO_LONG))
+    }
+    for(longBody in listOf(edge,edge.padEnd(2446,'。')+"交易失败")) {
+        builder().setContentText(longBody).checkTooLong()
+        builder().setContentText(debit)
+            .setStyle(Notification.BigTextStyle().bigText(longBody)).checkTooLong()
+        builder().setStyle(Notification.InboxStyle().addLine(longBody)).checkTooLong()
+        val thread=Notification.MessagingStyle("本机").addMessage(longBody,issued,CMB)
+        if(Build.VERSION.SDK_INT>=28)thread.isGroupConversation=false
+        builder().setStyle(thread).checkTooLong()
+    }
     val blocked=builder().setContentText("通知内容已隐藏")
         .setStyle(Notification.BigTextStyle().bigText(purchase)).read()
     check(blocked?.hidden==true && blocked.body.isEmpty())

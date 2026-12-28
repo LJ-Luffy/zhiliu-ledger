@@ -42,6 +42,7 @@ object Codec {
     fun entry(e: Entry): String = JSONObject().put("id",e.id).put("at",e.at).put("kind",e.kind.name)
         .put("fen",e.amount).put("cat",e.category).optional("who",e.who).optional("note",e.memo)
         .put("source",e.source).optional("event",e.event).optional("trade",e.trade).optional("via",e.via)
+        .optional("rail",e.rail).optional("deliveryKey",e.deliveryKey).optional("orderKey",e.orderKey)
         .optional("review",e.review).optional("parent",e.parent).optional("account",e.account).put("modified",e.modified)
         .apply { if (e.deleted > 0) put("deleted",e.deleted); if (e.distinct) put("distinct",true) }.toString()
     fun parseEntry(line: String): Entry {
@@ -51,7 +52,8 @@ object Codec {
             Entry(text("id"), number("at"),Kind.valueOf(text("kind")),number("fen"),text("cat"),
                 optText("who"),optText("note"),text("source"),optText("event"),optText("trade"),optText("via"),
                 optText("review"),optText("parent"), if (has("deleted")) number("deleted") else 0,
-                number("modified"),optBoolean("distinct",false),optText("account")).checkValid()
+                number("modified"),optBoolean("distinct",false),optText("account"),
+                optText("rail"),optText("deliveryKey"),optText("orderKey")).checkValid()
         }
     }
     fun profile(p: Profile) = JSONObject().put("budget",p.budget)
