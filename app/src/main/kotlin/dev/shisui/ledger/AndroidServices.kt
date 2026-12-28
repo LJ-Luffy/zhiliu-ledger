@@ -4,8 +4,6 @@ import androidx.core.content.edit
 import android.app.*
 import android.content.*
 import android.graphics.Color
-import android.os.Bundle
-import android.os.Build
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -56,36 +54,21 @@ class PaymentListener: NotificationListenerService() {
             if(id !in opts.selected) return
             val source=opts.sourceName(id) ?: return
             val notification=sbn.notification
-            if ((notification.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT))!=0) return
             val start=opts.activeSince(id,source)
-            if(minOf(notification.`when`.takeIf { it>0 } ?: sbn.postTime,sbn.postTime)<start) return
-            val extras=notification.extras ?: return
-            fun part(field:String,limit:Int=1200)=extras.getCharSequence(field)?.take(limit)?.toString().orEmpty()
-            @Suppress("DEPRECATION")
-            val latest=extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.lastOrNull() as? Bundle
-            val message=latest?.let { last->
-                if(Build.VERSION.SDK_INT>=30) {
-                    val item=Notification.MessagingStyle.Message.getMessagesFromBundleArray(arrayOf(last))
-                        .lastOrNull() ?: return
-                    LatestMessage(item.text?.take(1600)?.toString().orEmpty(),
-                        item.senderPerson?.name?.take(160)?.toString().orEmpty(),item.timestamp)
-                } else {
-                    LatestMessage(last.getCharSequence("text")?.take(1600)?.toString().orEmpty(),
-                        last.getCharSequence("sender")?.take(160)?.toString().orEmpty(),last.getLong("time",0))
-                }
+            if(sbn.postTime<start)return
+            val bank=bySourceId[id]?.isBank==true || id==SMS_ID
+            fun skipped(status:DeliveryStatus) {
+                val deliveries=app.listener.deliveries
+                if(bank)deliveries.add(deliveries.session,Delivery(id,source,sbn.postTime,status))
             }
-            val fields=NotificationFields(
-                title=part(Notification.EXTRA_TITLE,160),
-                expandedTitle=part(Notification.EXTRA_TITLE_BIG,160),
-                text=part(Notification.EXTRA_TEXT),
-                expanded=part(Notification.EXTRA_BIG_TEXT),
-                lastLine=extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.lastOrNull()?.take(1600)?.toString().orEmpty(),
-                message=message,
-                groupConversation=Build.VERSION.SDK_INT>=28 && extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION),
-                fallback=part(Notification.EXTRA_SUB_TEXT)
-            )
-            val notice=fields.notice(source,id,sbn.postTime,notification.`when`,sbn.key,start,opts.limitedSms,
-                opts.store.getLong("expandedSmsSince",0L)) ?: return
+            val notice=runCatching {
+                notification.toReceipt(source,id,sbn.postTime,sbn.key,start,opts.limitedSms,
+                    opts.store.getLong("expandedSmsSince",0L),::skipped)
+            }.getOrElse {
+                // Bad parcel data must not crash the listener or leave a silent bank failure.
+                skipped(DeliveryStatus.UNREADABLE)
+                return
+            } ?: return
             app.repository.receive(notice)
         }
     }

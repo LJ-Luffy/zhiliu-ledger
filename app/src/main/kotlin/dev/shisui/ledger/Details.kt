@@ -147,6 +147,13 @@ import kotlin.math.abs
             if(e.posted) {
                 if(linked.isNotEmpty() || possible.isNotEmpty() || e.kind==Kind.REFUND)Gap(14)
                 Primary("编辑这笔账",icon=R.drawable.g_pencil_line){ n.editor(e) }
+                if(e.kind==Kind.OUT) {
+                    Gap(8)
+                    Secondary("补记退款",icon=R.drawable.g_rotate_ccw) {
+                        n.editor(d=n.today)
+                        n.draft?.fillRefund(e,b.accountFor(e))
+                    }
+                }
             }
         }
     }
@@ -176,7 +183,7 @@ private data class EntryQuery(val page:Page,val filter:Int,val query:String,val 
             else -> if(filter==0 && query.isEmpty())b.posted else b.posted.filterIndexed { i,e->
                 if(i%128==0)checkActive()
                 (filter==0 || filter==1+e.kind.ordinal) &&
-                    (query.isEmpty() || e.matches(query,b.accountFor(e)))
+                    (query.isEmpty() || b.matchesReceipt(e,query))
             }
         }
         checkActive()

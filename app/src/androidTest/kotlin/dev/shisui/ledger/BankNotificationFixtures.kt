@@ -1,0 +1,65 @@
+package dev.shisui.ledger
+
+import android.app.Notification
+import android.content.Context
+import android.os.Build
+import android.os.Parcel
+
+/** Local test objects only. No broadcast, system notification or payment app is involved. */
+@Suppress("DEPRECATION")
+internal fun verifyBankNotifications(context:Context) {
+    val start=1_800_000_000_000L
+    val issued=start+1_000
+    val sourceId=bySourceName.getValue(CMB).id
+    val debit="您账户0000于05月12日08:21在财付通快捷支付73.60元"
+    val purchase="您账户0000于05月12日08:25在拼多多支付快捷支付18.50元"
+    val refund="您账户0000于05月12日08:25在拼多多支付退款18.50元"
+    fun builder()=Notification.Builder(context,"fixture")
+        .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(CMB).setWhen(issued)
+    // Force the same Android parcel boundary as an incoming notification.
+    fun Notification.Builder.read(posted:Long=issued,onSkip:(DeliveryStatus)->Unit={}):Notice? {
+        val parcel=Parcel.obtain()
+        return try {
+            build().writeToParcel(parcel,0)
+            parcel.setDataPosition(0)
+            Notification.CREATOR.createFromParcel(parcel).toReceipt(CMB,sourceId,posted,
+                "one-reused-key",start,skipped=onSkip)
+        } finally { parcel.recycle() }
+    }
+    val vault=Vault(context)
+    var ledger=vault.create(Ledger())
+    val lines=mutableListOf<String>()
+    for((i,item) in listOf(debit,purchase,refund).withIndex()) {
+        lines+=item
+        val notification=builder().setGroup("sample").setContentText(item)
+            .setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
+        val notice=checkNotNull(notification.read(issued+i))
+        check(notice.body==item)
+        val result=checkNotNull(ledger.capture(notice))
+        check(result.tag==ResultTag.BOOKED && result.ledger.pending.isEmpty())
+        vault.save(ledger,result.ledger)
+        ledger=vault.open()
+        check(ledger==result.ledger)
+        check(ledger.capture(checkNotNull(notification.read(issued+i+40)))?.tag==ResultTag.REPEAT)
+    }
+    check(ledger.posted.totals()==Totals(9_210L,0L,1_850L,3))
+    check(ledger.balance==-7_360L)
+    check(ledger.posted.all { it.source==CMB && it.automatic })
+    val reasons=mutableListOf<DeliveryStatus>()
+    check(builder().setGroup("sample").setGroupSummary(true)
+        .setContentText(refund).read { reasons+=it }==null)
+    check(builder().setWhen(start-1).setContentText(debit).read { reasons+=it }==null)
+    check(reasons==listOf(DeliveryStatus.SUMMARY,DeliveryStatus.BEFORE_START))
+    val blocked=builder().setContentText("通知内容已隐藏")
+        .setStyle(Notification.BigTextStyle().bigText(purchase)).read()
+    check(blocked?.hidden==true && blocked.body.isEmpty())
+    val summary=builder().setContentText("2条新消息")
+        .setStyle(Notification.InboxStyle().addLine(purchase).addLine(refund)).read()
+    check(summary?.ambiguous==true && summary.body.isEmpty())
+    val messaging=Notification.MessagingStyle("本机")
+        .addMessage(purchase,start-1,CMB).addMessage(refund,issued,CMB)
+    if(Build.VERSION.SDK_INT>=28) messaging.isGroupConversation=false
+    val latest=checkNotNull(builder().setStyle(messaging).read())
+    check(latest.body==refund && PaymentParser.parse(latest)?.kind==Kind.REFUND)
+    check(vault.open()==ledger)
+}

@@ -10,7 +10,7 @@
 
 ```sh
 sha256sum -c SHA256SUMS.txt
-apksigner verify --print-certs zhiliu-ledger-1.2.0.apk
+apksigner verify --print-certs zhiliu-ledger-1.2.1.apk
 ```
 
 - 正式版应用标识为 `dev.shisui.ledger`。

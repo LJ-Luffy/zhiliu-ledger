@@ -36,6 +36,11 @@ class LedgerBench : Instrumentation() {
             check(root.mkdir())
             try {
                 val ctx=object:ContextWrapper(app) { override fun getNoBackupFilesDir()=root }
+                val receipts=File(root,"receipts")
+                check(receipts.mkdir())
+                val isolated=object:ContextWrapper(app) { override fun getNoBackupFilesDir()=receipts }
+                verifyBankNotifications(isolated)
+                line("Android bank fixtures passed, including encrypted reopen")
                 measure(Vault(ctx))
             } finally {
                 root.deleteRecursively()

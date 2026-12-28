@@ -6,7 +6,7 @@ import kotlin.math.abs
 enum class ResultTag(val label: String) {
     BOOKED("已记账"), REPEAT("重复通知"), PAIRED("已合并"), REVIEW("待确认")
 }
-data class Capture(val ledger: Ledger, val tag: ResultTag)
+data class Capture(val ledger: Ledger, val tag: ResultTag, val receiptId: String)
 
 private fun Entry.sameIdentity(other: Entry) = id == other.id ||
     (event.isNotEmpty() && event == other.event) ||
@@ -90,22 +90,28 @@ fun Ledger.capture(notice: Notice): Capture? {
     if(fresh.trade.isEmpty()) return record(fresh)
     val blankRef=notice.postedReference("")
     val namedRef=notice.postedReference(fresh.who)
+    // 1.2.0 could treat 快捷 as part of the channel name. Reposts across
+    // an upgrade still refer to the same receipt. Do not rewrite an old row.
+    val legacyRef=if(fresh.source in bankSources && fresh.who.isBlank() &&
+        "财付通快捷支付" in BankReceipts.joinWrappedWords(notice.body.normalized()))
+        notice.postedReference("财付通快捷") else ""
     val prior=entries.singleOrNull { old->
         old.automatic && old.source==fresh.source && old.kind==fresh.kind &&
             old.trade.isNotBlank() && old.at<=fresh.at && fresh.at-old.at<=120_000L &&
-            (old.trade==fresh.trade || old.trade==blankRef || old.trade==namedRef) &&
+            (old.trade==fresh.trade || old.trade==blankRef || old.trade==namedRef || old.trade==legacyRef) &&
             (old.amount==0L || fresh.amount==0L || old.amount==fresh.amount) &&
             (old.who.isBlank() || fresh.who.isBlank() || old.who==fresh.who)
     } ?: return record(fresh)
-    if(!prior.active || prior.modified!=prior.at || prior.distinct || prior.parent.isNotEmpty() || fresh.amount==0L)
-        return Capture(this,ResultTag.REPEAT)
+    if(!prior.active || prior.modified!=prior.at || prior.distinct || prior.parent.isNotEmpty() || fresh.amount==0L ||
+        (prior.trade==legacyRef && prior.amount>0))
+        return Capture(this,ResultTag.REPEAT,prior.id)
     val who=prior.who.ifBlank { fresh.who }
     val category=if(prior.category=="其他")fresh.category else prior.category
     val via=prior.via.ifBlank { fresh.via }
     if(prior.amount>0) {
         val orderRef=if(fresh.trade!=namedRef)fresh.trade else prior.trade
         val improved=prior.copy(who=who,category=category,via=via,trade=orderRef)
-        if(prior==improved)return Capture(this,ResultTag.REPEAT)
+        if(prior==improved)return Capture(this,ResultTag.REPEAT,prior.id)
         val changed=change(improved)
         // An expanded notice can add the missing bank or merchant on either
         // side of a pending pair. Resolve only the same unambiguous candidates
@@ -116,7 +122,7 @@ fun Ledger.capture(notice: Notice): Capture? {
             else -> null
         }
         val updated=rootId?.let { changed.resolveReceipts(it) } ?: changed
-        return Capture(updated,if(updated===changed)ResultTag.REPEAT else ResultTag.PAIRED)
+        return Capture(updated,if(updated===changed)ResultTag.REPEAT else ResultTag.PAIRED,prior.id)
     }
     if(prior.review.isBlank() || !evidence[prior.id].isNullOrEmpty() ||
         entries.any { it.id!=prior.id && it.sameIdentity(fresh) }) return record(fresh)
@@ -127,8 +133,8 @@ fun Ledger.capture(notice: Notice): Capture? {
 
 fun Ledger.record(entry: Entry): Capture {
     entry.checkValid()
-    if (entries.any { it.sameIdentity(entry) }) return Capture(this,ResultTag.REPEAT)
-    if (entry.review.isNotEmpty()) return Capture(change(entry),ResultTag.REVIEW)
+    entries.firstOrNull { it.sameIdentity(entry) }?.let { return Capture(this,ResultTag.REPEAT,it.id) }
+    if (entry.review.isNotEmpty()) return Capture(change(entry),ResultTag.REVIEW,entry.id)
     val candidates = matches(entry)
     val match = candidates.singleOrNull()
     if (match!=null && isConfirmedBy(entry,match)) {
@@ -137,13 +143,13 @@ fun Ledger.record(entry: Entry): Capture {
         val primary = if (match.modified == match.at) {
             match.copy(who=match.who.ifBlank { entry.who }, category=if (match.category=="其他") entry.category else match.category)
         } else match
-        return Capture(change(primary,child).resolveReceipts(primary.id),ResultTag.PAIRED)
+        return Capture(change(primary,child).resolveReceipts(primary.id),ResultTag.PAIRED,child.id)
     }
-    if (candidates.isNotEmpty() || entries.any {
+    if (candidates.isNotEmpty() || (entry.kind==Kind.REFUND && similarRefund(entry,manualOnly=true)!=null) || entries.any {
             it.posted && !it.automatic && it.kind == entry.kind && it.amount == entry.amount &&
                 abs(it.at-entry.at) <= 60_000 && (it.who.isEmpty() || entry.who.isEmpty() || entry.who==it.who)
-        }) return Capture(change(entry.copy(review=NEAR_NOTICE)),ResultTag.REVIEW)
-    return Capture(change(entry),ResultTag.BOOKED)
+        }) return Capture(change(entry.copy(review=NEAR_NOTICE)),ResultTag.REVIEW,entry.id)
+    return Capture(change(entry),ResultTag.BOOKED,entry.id)
 }
 
 data class MergePlan(

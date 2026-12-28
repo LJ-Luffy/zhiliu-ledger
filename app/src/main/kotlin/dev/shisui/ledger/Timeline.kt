@@ -171,7 +171,7 @@ import java.time.LocalDate
     val rows=remember(period,filter,text) {
         if(filter==0 && text.isEmpty())period else period.filter { e->
             when(filter) { 1->e.kind!=Kind.IN;2->e.kind==Kind.IN;3->e.kind==Kind.REFUND;else->true } &&
-                (text.isEmpty() || e.matches(text,b.accountFor(e)))
+                (text.isEmpty() || b.matchesReceipt(e,text))
         }
     }
     val days=remember(rows){ rows.groupByDay() }

@@ -37,6 +37,19 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
     val showMore=mutableStateOf(false)
     val edited=mutableStateOf(false)
     val resetAmount=mutableStateOf(digits.value.isNotEmpty())
+
+    // Called on a new manual draft. Never copy the payment ID, original timestamp,
+    // notification references, memo or merge state into a refund.
+    fun fillRefund(payment:Entry,fundingAccount:String) {
+        require(payment.kind==Kind.OUT && payment.posted)
+        kind.value=Kind.REFUND
+        category.value=payment.category
+        who.value=payment.who
+        source.value=if(fundingAccount in channels)fundingAccount else MANUAL
+        account.value=if(source.value==fundingAccount)"" else fundingAccount
+        digits.value=money(payment.amount,false)
+        resetAmount.value=true
+    }
 }
 
 @Composable fun Editor() {
@@ -56,6 +69,7 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
     var newCategory by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
+    var similar by remember { mutableStateOf<Entry?>(null) }
     var edited by draft.edited
     var resetAmount by draft.resetAmount
     val ime=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
@@ -69,23 +83,32 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
         if(edited) discard=true else n.back()
     }
     BackHandler(!n.busy) { cancel() }
-    fun save() {
+    fun save(confirmed:Entry?=null) {
         val value=cents(digits)
         if (value==null) { n.toast("请输入大于 0 的金额，最多两位小数"); return }
         if (day.isAfter(LocalDate.now())) { n.toast("请选择今天或之前的日期"); return }
         val base=initial ?: Entry(kind=kind,category=category,amount=value)
         val row=base.copy(kind=kind,category=category,amount=value,who=who.trim(),memo=memo.trim(),at=day.stamp(time),source=source,account=account)
         n.runTask {
-            n.repo.save(row,learn,initial)
+            val conflict=n.repo.save(row,learn,initial,confirmed)
+            if(conflict!=null) {
+                similar=conflict
+                return@runTask
+            }
             n.setDate(day)
             n.back()
+            if(initial==null && n.page==Page.DETAIL)n.focus=row.id
             if(initial==null && n.page in listOf(Page.STATS,Page.SETTINGS,Page.ACCOUNTS)) n.home()
             if(initial==null && n.page==Page.HOME)n.returnTop=Page.HOME
             if(initial==null && n.page==Page.HOME && n.accountFilter.isNotEmpty()) {
                 val liveBook=(n.repo.state.value as? VaultState.Open)?.ledger
                 if(liveBook?.accountFor(row)!=n.accountFilter)n.accountFilter=""
             }
-            n.toast(if(initial==null)"已记一笔" else "已保存")
+            n.toast(when {
+                initial!=null -> "已保存"
+                row.kind==Kind.REFUND -> "已记退款，支出已抵扣"
+                else -> "已记一笔"
+            })
         }
     }
     fun press(key: String) {
@@ -201,12 +224,12 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
             if(wide) {
                 Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
                     form(Modifier.weight(1.08f).fillMaxHeight(),layout)
-                    QuickPad(Modifier.weight(1f),layout,action,valid,::press,::save)
+                    QuickPad(Modifier.weight(1f),layout,action,valid,::press){save()}
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     form(Modifier.weight(1f),layout)
-                    if(!ime)QuickPad(Modifier.fillMaxWidth(),layout,action,valid,::press,::save)
+                    if(!ime)QuickPad(Modifier.fillMaxWidth(),layout,action,valid,::press){save()}
                 }
             }
         }
@@ -229,6 +252,11 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
         if(who.isNotBlank()) SwitchRow("记住这个分类","下次相同商户和收支类型用「$category」",learn){learn=it}
         Gap(12)
         Primary("完成"){details=-1}
+    }
+    similar?.let { existing->
+        val state=if(existing.posted)"已记账" else "待确认"
+        Confirm("有一笔相近的退款","${existing.at.displayDate()}，${b.accountFor(existing)} 有一笔 ¥${n.amount(existing.amount)} 的退款（$state）。请确认这是另一笔退款，避免重复抵扣。",
+            "仍要记入",false,{similar=null}) { similar=null;save(existing) }
     }
     if(discard) Confirm("放弃修改吗？","还没有保存这笔账。","放弃",true,{discard=false}) { n.back() }
     if(showSources)Sheet("记入账户",{showSources=false}) {

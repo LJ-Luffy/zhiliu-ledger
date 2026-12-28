@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,7 +25,7 @@ internal fun Navigator.applicationSettings() {
     intent(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",host.packageName,null)))
 }
 
-@Composable private fun StatusPanel(status:LinkState,enabled:Boolean,hasSources:Boolean) {
+@Composable private fun StatusPanel(status:LinkState,enabled:Boolean,hasSources:Boolean,latest:Delivery?) {
     val n=nav
     val ready=enabled && hasSources && status.active && !status.unverified
     val blocked=status.link==Link.STALLED || status.link==Link.UNSUPPORTED || status.unverified
@@ -86,13 +87,14 @@ internal fun Navigator.applicationSettings() {
                 Primary("选择通知来源") {n.sourcesForTest()}
             }
             else -> {
-                val time=n.options.store.getLong("lastTime",0L)
-                val last=n.options.store.getString("lastResult","").orEmpty()
+                val time=latest?.time ?: n.options.store.getLong("lastTime",0L)
+                val last=latest?.let { it.source+" · "+it.outcome } ?:
+                    n.options.store.getString("lastResult","").orEmpty()
                 if(time>0L && last.isNotBlank()) {
                     Gap(13)
                     Hairline()
                     Gap(12)
-                    Txt("最近处理　$last",13,ink.text,lines=3)
+                    Txt("最近处理　$last",13,if(latest?.status?.check==true)ink.gold else ink.text,lines=4)
                     Gap(2)
                     Txt(time.displayDate(),12,ink.faint)
                 }
@@ -148,6 +150,49 @@ internal fun Navigator.applicationSettings() {
     }
 }
 
+@Composable private fun RecentDeliveries(items:List<Delivery>) {
+    val n=nav
+    val ledger=book
+    var expanded by remember { mutableStateOf(false) }
+    Txt("本次连接 · 最近收到",15,ink.text,FontWeight.SemiBold)
+    Gap(5)
+    if(items.isEmpty()) {
+        Txt("还没收到所选来源的新通知",14,ink.primary,lines=3)
+    } else {
+        items.take(if(expanded)8 else 3).forEachIndexed { index,item->
+            val entry=item.target(ledger)
+            if(index>0)Hairline()
+            val action=if(entry==null) Modifier else Modifier.clickable(onClickLabel="查看对应账目"){ n.detail(entry) }
+            Row(Modifier.fillMaxWidth().then(action).padding(vertical=8.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    val clock=item.time.hm()+":"+item.time.time().second.toString().padStart(2,'0')
+                    val date=if(item.time.date()==n.today)"" else item.time.date().heading(n.today)+" "
+                    Txt("$date$clock  ·  ${item.source}",12,ink.faint,lines=2)
+                    Gap(3)
+                    Txt(item.outcome,14,when {
+                        item.status.check -> ink.gold
+                        entry!=null -> ink.primary
+                        else -> ink.text
+                    },FontWeight.Medium,lines=3)
+                }
+                if(entry!=null) {
+                    Space(10)
+                    Glyph(R.drawable.g_chevron_right,16,ink.faint)
+                }
+            }
+        }
+        if(items.size>3) {
+            Box(Modifier.fillMaxWidth().clickable { expanded=!expanded }.heightIn(min=44.dp),
+                contentAlignment=Alignment.Center) {
+                Txt(if(expanded)"收起" else "查看最近 ${items.size} 条",14,ink.primary,FontWeight.Medium)
+            }
+        }
+    }
+    Gap(6)
+    Txt("最多列出 8 条处理结果，点有箭头的记录可查看账目。不保留通知原文，断开后清空。系统没送达的通知不会显示。",13,ink.faint,lines=6)
+}
+
 @Composable fun AutoPage() {
     val n=nav
     val tick=LocalTick.current
@@ -158,12 +203,25 @@ internal fun Navigator.applicationSettings() {
     val expand=remember(tick){opts.showExpansion && (opts.limitedSms || opts.newFinancialIds.isNotEmpty())}
     val granted=status.access==Access.GRANTED
     var help by rememberSaveable { mutableStateOf(false) }
+    val log by n.app.listener.deliveries.recent.collectAsStateWithLifecycle()
+    val recent=remember(log,tick) {
+        log.filter { it.id in opts.selected && it.time>=opts.activeSince(it.id,it.source) }
+    }
+    val latest=recent.firstOrNull { it.status!=DeliveryStatus.SUMMARY } ?: recent.firstOrNull()
+    val hint=when {
+        !opts.capture || !status.active || recent.isEmpty() -> "检查授权、交易提醒和后台限制"
+        recent.any { it.status.check } -> "有通知需要核对，点开查看处理结果"
+        else -> "查看本次连接收到的通知和处理结果"
+    }
     ScrollPage("自动记账") {
-        StatusPanel(status,opts.capture,selected>0)
+        StatusPanel(status,opts.capture,selected>0,latest)
         Gap(14)
         BoxCard(padding=0) {
             if(granted || status.active || !opts.capture) {
-                SwitchRow("自动记录收支",checked=opts.capture) { opts.capture=it }
+                SwitchRow("自动记录收支",checked=opts.capture) {
+                    opts.capture=it
+                    if(!it)n.app.listener.deliveries.clear()
+                }
                 Hairline(16)
             }
             ActionRow(R.drawable.g_smartphone,"通知来源",
@@ -180,20 +238,13 @@ internal fun Navigator.applicationSettings() {
                 n.push(Page.SIMULATE)
             }
             Hairline(16)
-            FoldRow(R.drawable.g_circle_question_mark,"连接与漏记帮助","检查授权、交易提醒和后台限制",help){help=!help}
+            FoldRow(R.drawable.g_circle_question_mark,"连接与漏记帮助",hint,help){help=!help}
             AnimatedVisibility(help) {
                 Column {
                     Hairline(16)
                     Column(Modifier.padding(16.dp)) {
                         if(status.active && opts.capture && selected>0) {
-                            val recent by n.app.listener.latest.collectAsStateWithLifecycle()
-                            val info=recent?.takeIf { it.id in opts.selected && it.time>=opts.activeSince(it.id,it.source) }
-                            Txt("本次连接 · 最近收到",14,ink.text,FontWeight.SemiBold)
-                            Gap(5)
-                            Txt(if(info==null)"还没收到所选来源的新通知" else "${info.time.hm()}  ${info.source} · ${info.outcome}",
-                                14,ink.primary,lines=4)
-                            Gap(6)
-                            Txt("这里只显示应用、时间和处理结果。自检通知不计入，断开连接后清空。",13,ink.faint,lines=5)
+                            RecentDeliveries(recent)
                             Gap(12)
                             Hairline()
                             Gap(12)

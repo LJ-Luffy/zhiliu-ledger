@@ -2,7 +2,7 @@
 
 一款为 Android 设计的本地人民币账本。收到支付通知时帮你记一笔，晚上再一起核对。**无需注册，没有联网权限，账本保存在手机上。**
 
-[下载 Android 安装包](https://github.com/LJ-Luffy/zhiliu-ledger/releases/download/v1.2.0/zhiliu-ledger-1.2.0.apk)　·　[版本与校验值](https://github.com/LJ-Luffy/zhiliu-ledger/releases/latest)　·　[使用指南](docs/使用指南.md)　·　[通知来源](docs/1.2/通知来源.md)　·　[参与开发](CONTRIBUTING.md)
+[下载 Android 安装包](https://github.com/LJ-Luffy/zhiliu-ledger/releases/download/v1.2.1/zhiliu-ledger-1.2.1.apk)　·　[版本与校验值](https://github.com/LJ-Luffy/zhiliu-ledger/releases/latest)　·　[使用指南](docs/使用指南.md)　·　[通知来源](docs/1.2/通知来源.md)　·　[参与开发](CONTRIBUTING.md)
 
 ![知流记账 1.2.0 的账本、月报、通知连接自检和来源选择，使用模拟器与虚构账目](docs/1.2/预览.png)
 
@@ -21,6 +21,8 @@
 | 场景 | 操作 |
 | --- | --- |
 | 同一笔消费收到多条通知 | 尝试关联钱包、银行与商户提醒。疑似重复的记录可在「待确认」核对 |
+| 一笔付款后来退款 | 退款单列，在到账日冲减支出。确认没有自动入账时，可从原支出详情点「补记退款」 |
+| 确认某条提醒是否送到 | 在「我的 → 自动记账 → 连接与漏记帮助」看本次连接最近 8 条处理结果，点箭头可定位账目 |
 | 查一笔钱花在哪里 | 在[账本](docs/1.2/账本.png)按日或月查看，跨月搜索，按账户、类别或来源查明细 |
 | 看收支变化 | [统计](docs/1.2/报告.png)支持日、周、月、年和自选起止日期。可导出 PDF 和 CSV，见[虚构账目年报](docs/1.2/年报样例-虚构账目.pdf) |
 | 换手机或合并两本账 | 导出带密码的 `.sui`，在新手机预览后恢复或合并。同一记录编号不会重复导入 |

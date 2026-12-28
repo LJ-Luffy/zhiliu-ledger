@@ -285,7 +285,7 @@ internal fun Navigator.messageAccess() {
     val examples=remember { linkedMapOf(
         WECHAT to ("微信支付" to "付款成功，向青禾面馆付款 ¥28.35"),
         ALIPAY to ("支付宝" to "你有一笔 66.66 元的收入"),
-        CMB to ("账户变动通知" to "尾号1234账户代发工资收入人民币8,800.00元，余额9,020.00元"),
+        CMB to (CMB to "您账户0000于05月12日08:21在财付通快捷支付73.60元"),
         BOCOM to ("交通银行" to "账户转出人民币 220.00元，可用余额1,530.00元"),
         "掌上生活" to ("交易提醒" to "信用卡消费人民币79.90元，商户：小山超市"),
         "买单吧" to ("消费提醒" to "您的信用卡消费20.68元，商家：风铃咖啡"),
@@ -306,6 +306,7 @@ internal fun Navigator.messageAccess() {
     }
     var title by remember(selected.id) { mutableStateOf(sample.first) }
     var body by remember(selected.id) { mutableStateOf(sample.second) }
+    var choice by remember(selected.id) { mutableIntStateOf(0) }
     val test=remember(selected,title,body,b.profile) {
         PaymentParser.parse(Notice(source,title,body,now(),origin=selected.id),b.profile)
     }
@@ -315,11 +316,25 @@ internal fun Navigator.messageAccess() {
         BoxCard(padding=0) {
             ActionRow(R.drawable.g_smartphone,"测试来源",end=source) { n.sourcesForTest(true) }
         }
-        Gap(8); Field(title,"通知标题",{title=it},max=100); Gap(8)
-        Field(body,"通知内容",{body=it},max=900,lines=6)
+        if(selected.id==bySourceName.getValue(CMB).id) {
+            Gap(12)
+            Segments(listOf("付款","退款","处理中","工资"),choice) { index->
+                choice=index
+                title=if(index==3)"账户变动通知" else CMB
+                body=when(index) {
+                    1 -> "您账户0000于05月12日08:25在拼多多支付退款18.50元"
+                    2 -> "退款18.50元正在处理中，预计一个工作日内到账"
+                    3 -> "尾号1234账户代发工资收入人民币8,800.00元，余额9,020.00元"
+                    else -> sample.second
+                }
+            }
+        }
+        Gap(8); Field(title,"通知标题",{title=it;choice=-1},max=100); Gap(8)
+        Field(body,"通知内容",{body=it;choice=-1},max=900,lines=6)
         Gap(12);Section("识别结果")
         BoxCard {
-            if (test==null) Txt("没有识别出明确的人民币交易",14,ink.faint,lines=2)
+            if (test==null) Txt(if(BankReceipts.isUnsettled(body.normalized()))
+                "退款尚未确认到账，暂不记账" else "没有识别出明确的人民币交易",14,ink.faint,lines=3)
             else {
                 Txt(test.kind.label+" · "+test.category,16,ink.primary,FontWeight.SemiBold)
                 Gap(6)

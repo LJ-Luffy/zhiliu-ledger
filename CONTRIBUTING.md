@@ -12,9 +12,9 @@
 
 Windows 下使用 `gradlew.bat`。开发版包名为 `dev.shisui.ledger.debug`，显示为「知流记账·开发」。调试时请使用模拟器或独立测试设备，不要将真实账本导入测试包。无需准备服务端、支付 API 密钥或项目发布证书。
 
-### 可选的设备性能测试
+### 可选的通知和设备性能测试
 
-确认 ADB 仅连接到测试设备后执行以下命令。测试器只接受开发包，使用缓存目录里的合成账本，完成后移除临时数据。
+确认 ADB 仅连接到测试设备后执行以下命令。测试器只接受开发包，使用缓存目录里的合成账本，完成后移除临时数据。它先用 [Android 原生通知样例](app/src/androidTest/kotlin/dev/shisui/ledger/BankNotificationFixtures.kt) 检查分组、隐私占位、支付与退款、重复回调和加密重开账本，再运行性能测试。样例在进程内创建，不会连接银行或投递到系统通知栏。
 
 ```sh
 ./gradlew :app:installDebug :app:installDebugAndroidTest
@@ -27,8 +27,8 @@ adb shell am instrument -w -e count 10000 dev.shisui.ledger.debug.test/dev.shisu
 
 | 工作内容 | 入口 |
 | --- | --- |
-| 监听、授权、重连 | `AndroidServices.kt`、`ListenerMonitor.kt`、`ConnectionPlan.kt` |
-| 新增来源、解析、合并相关通知 | `Sources.kt`、`NotificationFields.kt`、`PaymentParser.kt`、`Reconcile.kt` |
+| 监听、授权、重连 | `AndroidServices.kt`、`AndroidReceipt.kt`、`ListenerMonitor.kt`、`ConnectionPlan.kt`、`DeliveryLog.kt` |
+| 新增来源、解析、合并相关通知 | `Sources.kt`、`NotificationFields.kt`、`BankReceipts.kt`、`PaymentParser.kt`、`Reconcile.kt` |
 | 持久化、备份与换机 | `Repository.kt`、`Vault.kt`、`Archive.kt`、`Transfer.kt` |
 | 统计、时段与 PDF | `Periods.kt`、`Statistics.kt`、`ReportPdf.kt` |
 | 主界面、外观和交互 | `MainActivity.kt`、`Home.kt`、`UiKit.kt`、`ThemeGallery.kt` |

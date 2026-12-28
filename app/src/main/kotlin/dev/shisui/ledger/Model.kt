@@ -128,6 +128,7 @@ data class Entry(
     fun matches(query:String,accountName:String):Boolean = query.isBlank() ||
         name.contains(query,true) || category.contains(query,true) || memo.contains(query,true) ||
         kind.label.contains(query,true) || source.contains(query,true) || via.contains(query,true) ||
+        (via==WECHAT && source in bankSources && "财付通".contains(query)) ||
         accountName.contains(query,true) || (query.any { it.isDigit() } &&
             (at.displayDate().contains(query) || money(amount,false).contains(query.replace(",",""))))
     val signed get() = (if (kind == Kind.OUT) "−" else "+") + money(amount)
@@ -182,6 +183,21 @@ data class Ledger(val entries: List<Entry> = emptyList(), val profile: Profile =
         }.sortedByDescending { it.entries.firstOrNull()?.at ?: 0L }
     }
     val balance get()=balances.sumOf { it.balance }
+    /** Search linked receipts as well, but return only the posted row and count it once. */
+    fun matchesReceipt(entry:Entry,query:String):Boolean = entry.matches(query,accountFor(entry)) ||
+        evidence[entry.id].orEmpty().any { it.matches(query,accountFor(it)) }
+
+    /** A warning only. Equal refunds can be legitimate, so never merge them on this heuristic. */
+    fun similarRefund(row:Entry,manualOnly:Boolean=false):Entry? {
+        if(row.kind!=Kind.REFUND || row.amount<=0)return null
+        val account=accountFor(row)
+        return entries.firstOrNull { other->
+            other.kind==Kind.REFUND && (!manualOnly || !other.automatic) && other.active && other.parent.isEmpty() && other.id!=row.id &&
+                other.amount==row.amount && kotlin.math.abs(row.at-other.at)<=86_400_000L &&
+                (other.who.isBlank() || row.who.isBlank() || row.who==other.who) &&
+                (account==MANUAL || accountFor(other)==account || accountFor(other)==MANUAL)
+        }
+    }
     fun accountFor(entry: Entry): String {
         if(entry.account.isNotBlank()) return entry.account
         // Only a named funding bank, or a linked bank receipt, takes priority over the wallet.

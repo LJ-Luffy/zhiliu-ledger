@@ -19,10 +19,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
-/** The optional troubleshooting panel can distinguish no delivery from a skipped
- * receipt. Keep only the most recent source label, time and outcome in RAM. */
-internal data class Delivery(val id:String,val source:String,val time:Long,val outcome:String)
-
 /** Single main-thread owner shared by all screens and Android callbacks, including cold service starts. */
 internal class ListenerMonitor(private val app:LedgerApp) {
     private val component=ComponentName(app,PaymentListener::class.java)
@@ -31,10 +27,9 @@ internal class ListenerMonitor(private val app:LedgerApp) {
     private val plan=ConnectionPlan()
     private val mutable=MutableStateFlow(LinkState())
     val state=mutable.asStateFlow()
-    private val arrival=MutableStateFlow<Delivery?>(null)
-    val latest=arrival.asStateFlow()
-    fun noteArrival(n:Notice,outcome:String) {
-        if(mutable.value.active)arrival.value=Delivery(n.origin,n.source,n.posted,outcome)
+    val deliveries=DeliveryLog()
+    fun noteArrival(n:Notice,session:Long,status:DeliveryStatus) {
+        if(mutable.value.active)deliveries.add(session,Delivery(n.origin,n.source,n.posted,status))
     }
     private val retry=Runnable { refresh() }
     private val observer=object : ContentObserver(handler) {
@@ -85,7 +80,7 @@ internal class ListenerMonitor(private val app:LedgerApp) {
         val step=plan.evaluate(SystemClock.uptimeMillis(),access,unsupported,manual)
         if(step.link!=Link.ONLINE) {
             if(mutable.value.probe!=Probe.IDLE)finish(Probe.IDLE)
-            arrival.value=null
+            deliveries.clear()
         }
         mutable.value=mutable.value.copy(link=step.link,access=access)
         if(step.action==Recovery.REFRESH) announceService()
@@ -111,7 +106,7 @@ internal class ListenerMonitor(private val app:LedgerApp) {
     fun connected(token:Any) {
         handler.removeCallbacks(retry)
         plan.connected(token)
-        arrival.value=null
+        deliveries.clear()
         if(app.settings.enabledSince==0L)app.settings.enabledSince=now()
         mutable.value=LinkState(Link.ONLINE,Access.GRANTED)
     }

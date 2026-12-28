@@ -196,7 +196,7 @@ internal val bankSources=sources.filter { it.isBank || it.id==SMS_ID }.mapTo(has
 internal val orderSources=sources.filter { it.isOrder }.mapTo(hashSetOf()) { it.name }
 internal val merchantSources=sources.filter { it.group==SourceGroup.POS }.mapTo(hashSetOf()) { it.name }
 internal fun bankName(label:String)=bySourceName[label]?.institution?.ifBlank { null }
-internal val smsPackages=setOf("com.android.mms","com.google.android.apps.messaging","com.coloros.mms",
+internal val smsPackages=setOf("com.android.mms","com.android.messaging","com.google.android.apps.messaging","com.coloros.mms",
     "com.miui.mms","com.samsung.android.messaging","com.hihonor.mms","com.huawei.mms",
     "com.oplus.mms","com.vivo.mms","com.oneplus.mms")
 internal fun sourceId(pkg:String,defaultSms:String?) =

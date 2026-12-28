@@ -152,18 +152,26 @@ class Repository(private val app: LedgerApp) {
         vault.save(before,after,bulk)
         mutable.value=VaultState.Open(after)
     }
-    suspend fun save(entry: Entry,rememberCategory: Boolean=false,expected: Entry?=null)=withContext(dispatcher) {
+    /** Check at commit time in case an automatic refund arrived while editing.
+     * A non-null result is a possible duplicate. Nothing has been written in that case. */
+    suspend fun save(entry: Entry,rememberCategory: Boolean=false,expected: Entry?=null,
+                     confirmedRefund:Entry?=null):Entry?=withContext(dispatcher) {
         val old=book()
         val previous=old.byId[entry.id]
         if (expected!=null && previous!=expected) throw DataWarning("这笔记录已有变化，请重新打开查看")
         if (previous!=null && !previous.active) throw DataWarning("这笔记录已移至回收站")
         require(entry.amount in 1..LIMIT_FEN)
+        if(previous==null && !entry.automatic && entry.kind==Kind.REFUND) {
+            val similar=old.similarRefund(entry)
+            if(similar!=null && similar!=confirmedRefund)return@withContext similar
+        }
         val new=entry.copy(modified=now(),review="",parent="",distinct=entry.distinct || previous?.review?.isNotEmpty()==true)
         var next=old.change(new)
         if (rememberCategory && entry.who.isNotBlank()) {
             next=next.copy(profile=old.profile.copy(rules=old.profile.rules+("${entry.kind.name}|${entry.who}" to entry.category)))
         }
         commit(next)
+        null
     }
     suspend fun setProfile(transform: (Profile)->Profile)=withContext(dispatcher) {
         val old=book()
@@ -191,26 +199,27 @@ class Repository(private val app: LedgerApp) {
         commit(ledger.change(child.copy(parent="",review="",modified=now(),distinct=true)))
     }
     fun receive(n: Notice) {
+        val session=app.listener.deliveries.session
         scope.launch {
             try {
                 val settings=app.settings
                 if (!settings.capture || n.origin !in settings.selected || settings.sourceName(n.origin)!=n.source ||
                     minOf(n.issued,n.posted)<settings.activeSince(n.origin,n.source)) return@launch
-                if(n.hidden) {
-                    app.listener.noteArrival(n,"通知内容已隐藏，若有收支请手动补记")
+                if(n.hidden || n.ambiguous) {
+                    app.listener.noteArrival(n,session,n.reasonForNoCapture())
                     return@launch
                 }
                 val old=book()
                 val captured=old.capture(n)
                 if(captured==null) {
-                    app.listener.noteArrival(n,"已收到，未识别为完成的交易")
+                    app.listener.noteArrival(n,session,n.reasonForNoCapture())
                     return@launch
                 }
                 commit(captured.ledger)
-                app.listener.noteArrival(n,captured.tag.label)
+                app.listener.deliveries.add(session,captured.delivery(n))
                 app.settings.mark(n.source+" · "+captured.tag.label)
             } catch(e: Exception) {
-                app.listener.noteArrival(n,"未能写入账本")
+                app.listener.noteArrival(n,session,DeliveryStatus.FAILED)
                 app.settings.mark("未能保存，请检查账本和手机空间")
             }
         }

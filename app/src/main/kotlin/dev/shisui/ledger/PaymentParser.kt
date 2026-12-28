@@ -9,7 +9,7 @@ data class Notice(
     val source: String, val title: String, val body: String,
     val posted: Long, val key: String = "", val issued: Long = posted,
     val origin:String=bySourceName[source]?.id.orEmpty(), val limitSms:Boolean=false,
-    val hidden:Boolean=false
+    val hidden:Boolean=false, val ambiguous:Boolean=false
 )
 internal fun Notice.postedReference(merchant:String):String =
     if(key.isNotEmpty() && issued>0L) digest("posted|$source|$key|$issued|$merchant") else ""
@@ -18,7 +18,7 @@ private fun String.has(vararg parts: String) = parts.any {
 }
 private val invisible=Regex("[\\u200B-\\u200F\\uFEFF]")
 private val spaces=Regex("\\s+")
-private fun String.normalized() = Normalizer.normalize(take(2400), Normalizer.Form.NFKC)
+internal fun String.normalized() = Normalizer.normalize(take(2400), Normalizer.Form.NFKC)
     .replace(invisible,"").replace(spaces," ").replace('−','-').trim()
 fun digest(text: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
@@ -36,8 +36,11 @@ object PaymentParser {
     private val excludedAmount = Regex("""(?:余额|可用|额度|积分|还应还|待还|总计|累计|原价|原金额|原实付金额|原支付金额|原订单金额|原消费金额|原交易金额|订单原价|可用信用额度|剩余|尚欠|应还|应付金额|抵扣|减免|优惠|立减|折扣|已省|共省|补贴|返现券|免单券|满减|手续费|服务费|利率|优惠金额|积分抵现|优惠券|收取手续费|券面额|账面|储蓄目标)(?:人民币|余额|RMB|CNY|[为共约还剩是仅:≈¥\s()])*$""")
     private val nearAction = Regex("""(?:支付|实付|消费|付款|扣款|已付|转账|转出|转入|转入金额|收入|入账|到账|存入|支出|转来|退款|退回|收款|收钱|打款|金额|汇款|汇入|微信红包|红包|存款|收到)(?:成功|金额|人民币|RMB|CNY|共计|共|为|了|[约:¥\s+\-])*$""")
     private val trade = Regex("""(?:商户订单号|交易单号|交易流水号|交易编号|交易号|订单号|流水号)\s*:?\s*([\da-zA-Z_-]{8,64})(?![\da-zA-Z_-])""")
+    private val refundTrade = Regex("""(?:退款交易单号|退款订单号|退款单号|退款流水号|退款编号|退款号)\s*:?\s*([\da-zA-Z_-]{8,64})(?![\da-zA-Z_-])""")
+    // Do not read just the suffix of a price broken across notification fields.
+    private val brokenPrice = Regex("""\d(?:\s+[.,]?\s*|[.,]\s+)\d[\d,. ]{0,14}\s*(?:元|圆|CNY|RMB)""")
     private val nameField = Regex("""(?:商户名称|收款商户|商品说明|交易商户|商家名称|交易对象|付款方|收款方|付款人|收款人|对方户名|商户|商家|对方|收款单位|交易地点)[:为 ]+([^|,;。！!、【】\[\]<>\s]{1,36})""")
-    private val nameBefore = Regex("""(?:向|给|在|于)\s*([^\d:|,;¥。!？【】\[\]\s][^:|,;¥。!？【】\[\]\s]{0,26}?)\s*(?:完成支付|完成付款|成功付款|成功支付|付款|支付|消费|转账|汇款|转出|发出红包)""")
+    private val nameBefore = Regex("""(?:向|给|在|于)\s*([^\d:|,;¥。!？【】\[\]\s][^:|,;¥。!？【】\[\]\s]{0,26}?)\s*(?:完成支付|完成付款|成功付款|成功支付|快捷支付|付款|支付|消费|转账|汇款|转出|发出红包)""")
     private val nameFrom = Regex("""(?:来自|收到来自|收到|收下了?|领取了?)\s*([^¥\d:|,;。!？【】\s]{1,24}?)\s*(?:的转账|的红包|的付款|转来|转入|付款|支付|发来)""")
     private val qqTitle=Regex("""^(?:QQ钱包|QQ支付|QQ红包|QQ转账|QQ收款助手|财付通)(?:$|[ :·\-]|通知|提醒)""", RegexOption.IGNORE_CASE)
     private val signed=Regex("""(?:变动金额|发生额|交易金额|本次交易|收支金额)\s*[:为]?\s*(?:人民币|RMB|CNY|¥)?\s*([+\-−])\s*(?:人民币|RMB|CNY|¥)?\s*[\d,]+(?:\.\d{1,2})?""")
@@ -116,9 +119,11 @@ object PaymentParser {
     }
 
     fun parse(n: Notice, profile: Profile = Profile()): Entry? {
-        if(n.hidden) return null
+        if(n.hidden || n.ambiguous) return null
+        val policy=bySourceId[n.origin]
+        val bank=policy?.isBank==true || n.source==SMS
         val title = n.title.normalized()
-        val body = n.body.normalized()
+        val body = n.body.normalized().let { if(bank) BankReceipts.joinWrappedWords(it) else it }
         val raw = "$title $body".trim()
         if (raw.isBlank() || n.posted <= 0) return null
         if (n.source == WECHAT && !wechatTitle.containsMatchIn(title) &&
@@ -133,7 +138,11 @@ object PaymentParser {
         // For example, a shop may have 收入, 工资 or 付款 in its trading name.
         val s=nameField.replace(raw," ")
         if(countSummary.containsMatchIn(s) || couponValue.containsMatchIn(s) || summary.containsMatchIn(s))return null
-        val directRefund=refundConfirmed.containsMatchIn(s)
+        if(BankReceipts.isUnsettled(s))return null
+        // Structured postings use the body, or a complete title-only receipt.
+        // Do not join parts of independent transactions into one amount.
+        val posting=if(bank)BankReceipts.posting(body.ifBlank { title }) else null
+        val directRefund=posting?.kind==Kind.REFUND || refundConfirmed.containsMatchIn(s)
         if(!directRefund && s.has("未领取","领取你的红包","领取您的红包","领取你发","领取您发",
             "给你发了红包","给您发了红包","向你发了红包","向您发了红包","点击拆开","点击领取",
             "拆红包","待对方收款","快来抢","抢红包","拆开红包"))return null
@@ -166,8 +175,6 @@ object PaymentParser {
             "中奖","还款金额","消费分期","账单分期","累计消费","累计支付","累计收款","收款汇总"))return null
         if(s.has("收到一张","收到一份","到账一张","已领取一张","领取了","获得了","已到账") &&
             s.has("代金券","优惠券","满减券","现金券","折扣券","红包券","理财券","消费券"))return null
-        val policy=bySourceId[n.origin]
-        val bank=policy?.isBank==true || n.source==SMS
         val order=policy?.isOrder==true
         val directPayment=paymentConfirmed.containsMatchIn(s)
         val directReceipt=receiptConfirmed.containsMatchIn(s) || (bank && bankReceipt.containsMatchIn(s))
@@ -194,6 +201,7 @@ object PaymentParser {
         if (!bank && !completed && !income && !refund && !incomingTransfer && !s.has("支出","扣款","转出","转账给","发了红包","发送红包","消费人民币","已向","向商家","付款金额")) return null
         if (!bank && !completed && s.has("领取","送你","优惠券") && !s.has("已领取","领取了红包")) return null
         val kind = when {
+            posting!=null -> posting.kind
             directRefund || (refund && s.has("到账","已退","退回","冲正","收入","退还至","原路返回","入账")) -> Kind.REFUND
             refund -> return null
             s.has("对方已收款","对方已领取","收款方已收款","领取了你","领取了您") -> return null
@@ -205,7 +213,7 @@ object PaymentParser {
             else -> return null
         }
         if (kind == Kind.OUT && !bankPayment && !directed && s.has("交易金额") && !s.has("付款","支付成功","成功支付","消费","扣款","支出","转账","转出","已支付","实付")) return null
-        val value = if(maskedPrice.containsMatchIn(s))null else amounts(s,kind==Kind.REFUND)
+        val value = if(maskedPrice.containsMatchIn(s) || brokenPrice.containsMatchIn(s))null else amounts(s,kind==Kind.REFUND)
         if(order && value==null)return null
         if (value == null && !completed && !s.has("收入人民币","支出人民币","红包已发送","收款通知","已转出","付款凭证","收入通知","到账通知")) return null
         if (value == null && Regex("""(?:¥\s*0(?:\.0{1,2})?(?![\d.])|(?<![.\d])0(?:\.0{1,2})?元)""").containsMatchIn(s)) return null
@@ -226,8 +234,17 @@ object PaymentParser {
         val event = digest(listOf(n.source,n.key,n.issued,kind.name,value,who,raw).joinToString("|"))
         // Android can repost the same notification with an expanded body. Use its original
         // millisecond timestamp and key, never a rounded time window, as the fallback identity.
-        val ref = trade.find(raw)?.let { digest("${n.source}|${kind.name}|${it.groupValues[1]}") }
-            ?: n.postedReference(who)
+        // Equal partial refunds may refer to the same purchase. Prefer the
+        // refund number, never the original purchase order number.
+        val number=if(kind==Kind.REFUND) refundTrade.find(raw) ?: trade.findAll(raw).firstOrNull {
+            !it.value.contains("订单号") && !raw.take(it.range.first).endsWith("原")
+        } else trade.find(raw)
+        // Some banks reuse both the Android key and notification.when across
+        // updates. The bank time only disambiguates this key, never identifies
+        // a transaction by itself or merges different callbacks by the minute.
+        val reference=if(posting==null)who else "$who|bank-time|${posting.bankTime}"
+        val ref = number?.let { digest("${n.source}|${kind.name}|${it.groupValues[1]}") }
+            ?: n.postedReference(reference)
         return Entry(at=n.posted,modified=n.posted,kind=kind,amount=value?:0L,category=category,who=who,source=n.source,
             via=channel,event=event,trade=ref,review=if (value==null) "金额缺失或有多个候选" else "")
     }
