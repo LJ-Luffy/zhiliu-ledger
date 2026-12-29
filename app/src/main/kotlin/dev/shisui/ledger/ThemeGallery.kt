@@ -2,6 +2,7 @@ package dev.shisui.ledger
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
@@ -23,7 +24,7 @@ import androidx.compose.ui.unit.*
     val page=ink.folio
     val entries=remember(b,n.month,n.selectedDay,n.dayMode,n.accountFilter) {
         val date=if(n.dayMode)n.selectedDay else n.month.atDay(1)
-        b.accountEntries(n.accountFilter).within(date,n.dayMode)
+        b.timelineFor(n.accountFilter).within(date,n.dayMode)
     }
     val total=remember(entries){entries.totals()}
     fun preview(id:Int) {
@@ -41,7 +42,7 @@ import androidx.compose.ui.unit.*
             Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
                 Heading(if(LocalDensity.current.fontScale>1.55f)"主题" else "外观主题",20)
             }
-            Button(onClick={n.applyTheme()},modifier=Modifier.widthIn(min=68.dp),shape=CircleShape,
+            Button(onClick={n.applyTheme()},modifier=Modifier.widthIn(min=68.dp).heightIn(min=48.dp),shape=CircleShape,
                 contentPadding=PaddingValues(horizontal=15.dp,vertical=8.dp)) {
                 Txt("应用",15,ink.onPrimary,FontWeight.Medium)
             }
@@ -49,14 +50,14 @@ import androidx.compose.ui.unit.*
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val span=maxWidth
             val wide=span>=600.dp && maxHeight<530.dp
-            val compact=maxHeight.value/LocalDensity.current.fontScale<722
-            val flow=maxHeight<560.dp || LocalDensity.current.fontScale>1.48f
+            val compact=maxHeight.value/LocalDensity.current.fontScale<723
+            val flow=maxHeight<570.dp || LocalDensity.current.fontScale>1.4f
             // On a short landscape screen, keep the live preview visible as choices scroll.
             if(wide) {
                 Row(Modifier.fillMaxSize().padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(19.dp)) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                         Gap(8)
-                        SummaryCard(total,n.periodLabel(),preview=true)
+                        LiveCover(page,total,::preview)
                         Gap(12)
                     }
                     Column(Modifier.weight(1f)) { ThemeOptions(page,selected,span/2,false,::preview) }
@@ -65,7 +66,7 @@ import androidx.compose.ui.unit.*
                 Column(Modifier.fillMaxSize().then(if(flow)Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .padding(horizontal=18.dp)) {
                     Gap(5)
-                    SummaryCard(total,n.periodLabel(),preview=true)
+                    LiveCover(page,total,::preview)
                     if(!compact)entries.firstOrNull()?.let { entry->
                         Gap(10)
                         Box(Modifier.fillMaxWidth().glass(18)) {
@@ -131,5 +132,27 @@ import androidx.compose.ui.unit.*
         }
         Gap(2)
         Txt(theme.title,14,if(on)ink.primary else ink.text,if(on)FontWeight.Bold else FontWeight.Medium)
+    }
+}
+
+/** The selected palette stays local to the preview until Apply. Rebuilding the
+ * pager on an external selection snaps to a swatch without animating past ten covers. */
+@Composable private fun LiveCover(page: Folio, total: Totals, pick: (Int) -> Unit) {
+    val n = nav
+    val themes = Folio.entries
+    val selected = themes.indexOf(page)
+    val state = remember(selected) { PagerState(selected) { themes.size } }
+    val update by rememberUpdatedState(pick)
+    LaunchedEffect(state) {
+        snapshotFlow { state.settledPage }.collect { i ->
+            if (i != selected) update(themes[i].id)
+        }
+    }
+    HorizontalPager(state, Modifier.fillMaxWidth(), pageSpacing = 14.dp, verticalAlignment = Alignment.Top) { i ->
+        val theme = themes[i]
+        val palette = remember(theme) { Ink(theme) }
+        CompositionLocalProvider(LocalInk provides palette) {
+            SummaryCard(total, n.periodLabel(), preview = true, drift = { state.currentPage - i + state.currentPageOffsetFraction })
+        }
     }
 }

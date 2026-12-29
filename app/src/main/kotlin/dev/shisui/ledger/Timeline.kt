@@ -2,7 +2,6 @@ package dev.shisui.ledger
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,23 +13,41 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import java.time.LocalDate
 
-@Composable fun TimelineDay(date:LocalDate,count:Int) {
-    val n=nav
-    Row(Modifier.fillMaxWidth().padding(horizontal=17.dp).padding(top=14.dp,bottom=5.dp),
-        verticalAlignment=Alignment.CenterVertically) {
-        val md="${date.monthValue}月${date.dayOfMonth}日"
-        val relative=when(date){n.today->"今天";n.today.minusDays(1)->"昨天";else->""}
-        if(relative.isNotEmpty()){
-            Txt(relative,14,ink.text,FontWeight.Bold)
-            Space(9)
+@Composable fun TimelineDay(date: LocalDate, count: Int, totals: Totals? = null, interactive: Boolean = false) {
+    val n = nav
+    val relative = date.heading(n.today)
+    val scale = LocalDensity.current.fontScale
+    val hint = when {
+        totals == null || scale > 1.22f || n.masked -> "$count 笔"
+        totals.paid == 0L && totals.refunds == 0L -> "收 " + n.yuan(totals.received)
+        totals.expense < 0L -> "净退款 " + n.yuan(-totals.expense)
+        else -> (if (totals.refunds == 0L) "支 " else "净支出 ") + n.yuan(totals.expense)
+    }
+    val action = if (!interactive) Modifier else Modifier.clickable(onClickLabel = "查看当天账单") {
+        n.setDate(date)
+        n.dayMode = true
+    }
+    Row(Modifier.fillMaxWidth().then(action).heightIn(min = if (interactive) 48.dp else 42.dp)
+        .padding(horizontal = 17.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f),verticalAlignment = Alignment.CenterVertically) {
+            Txt(relative, 14, ink.text, FontWeight.Bold, Modifier.weight(1f,false),lines = 2)
+            if (scale < 1.28f) {
+                Space(8)
+                val label = if (relative == "今天" || relative == "昨天") "${date.monthValue}月${date.dayOfMonth}日  " else ""
+                Txt(label + date.weekday(), 12, ink.faint, FontWeight.Medium)
+            }
         }
-        val dayLabel=if(LocalDensity.current.fontScale>1.5f)md else "$md  ${date.weekday()}"
-        Txt(dayLabel,13,ink.faint,FontWeight.Medium,modifier=Modifier.weight(1f),lines=2)
-        Space(6);Txt("$count 笔",12,ink.faint)
+        Space(5)
+        Txt(if(hint.length>14)"$count 笔" else hint, 12, ink.faint, FontWeight.Medium)
+        if (interactive) {
+            Space(2)
+            Glyph(R.drawable.g_chevron_right, 13, ink.faint)
+        }
     }
 }
 
@@ -41,7 +58,7 @@ import java.time.LocalDate
     val palette=ink
     val account=b.accountFor(e)
     val linked=b.evidence[e.id]?.isNotEmpty()==true
-    val note=e.timelineNote
+    val note = e.timelineNote
     val badge=when {
         e.kind==Kind.REFUND && !e.name.contains("退款") && note!="已抵扣支出" -> "退款"
         linked->"已合并"
@@ -53,14 +70,18 @@ import java.time.LocalDate
         onClickLabel="查看账目",onClick={n.detail(e)},onLongClickLabel="快捷操作",onLongClick={
             haptic.performHapticFeedback(HapticFeedbackType.LongPress);longPress()
         })
-    BoxWithConstraints(Modifier.fillMaxWidth().then(interaction)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().then(interaction)
+        .semantics(mergeDescendants = true) { stateDescription = e.kind.label }) {
         val scale=LocalDensity.current.fontScale
-        val axis=maxWidth.value/scale>=325f
+        val axis=maxWidth.value/scale>=321f
         val pad=if(maxWidth<321.dp)12.dp else 16.dp
-        val widthForTime=if(maxWidth<354.dp)41.dp else 47.dp
-        val small=maxWidth<354.dp
+        val widthForTime=if(maxWidth<354.dp)42.dp else 48.dp
+        val small=maxWidth<333.dp
+        val chip = badge.isNotEmpty() && !small && scale < 1.2f
+        val refund = e.kind == Kind.REFUND
+        val compactNote = if (refund && note != "已抵扣支出") "退款 · $note" else note
         val amount=if(n.masked)"••••" else (if(e.kind==Kind.OUT)"−" else "+")+currency(e.amount)
-        if((scale>1.5f && maxWidth.value/scale<245) || (amount.length>=13 && maxWidth.value/scale<294)) {
+        if((scale>1.5f && maxWidth.value/scale<245) || (amount.length>=13 && maxWidth.value/scale<380)) {
             Column(Modifier.fillMaxWidth().padding(horizontal=pad,vertical=10.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     LedgerGlyph(e.category,35)
@@ -68,20 +89,20 @@ import java.time.LocalDate
                     Txt(e.name,16,ink.text,FontWeight.Medium,modifier=Modifier.weight(1f),lines=2)
                 }
                 Gap(7)
-                Txt(e.at.hm()+"  ·  "+note+"  ·  "+account,12,ink.faint,lines=2)
+                Txt(e.at.hm()+"  ·  "+compactNote+"  ·  "+account,12,ink.faint,lines=3)
                 Gap(5)
                 AmountText(amount,18,ink.color(e.kind),minSize=11,tracking=-.28)
             }
             return@BoxWithConstraints
         }
-        Row(Modifier.fillMaxWidth().heightIn(min=70.dp).drawBehind {
+        Row(Modifier.fillMaxWidth().heightIn(min=73.dp).drawBehind {
             if(axis) {
                 val x=(pad+widthForTime).toPx()
                 val y=size.height/2f
                 if(!(first && last))drawLine(palette.line,Offset(x,if(first)y else 0f),
                     Offset(x,if(last)y else size.height),1.dp.toPx())
                 drawCircle(palette.paper,3.5.dp.toPx(),Offset(x,y))
-                drawCircle(palette.faint.copy(alpha=.68f),3.2.dp.toPx(),Offset(x,y),style=Stroke(1.1.dp.toPx()))
+                drawCircle(palette.primary.copy(alpha=.64f),3.1.dp.toPx(),Offset(x,y),style=Stroke(1.15.dp.toPx()))
             }
         }.padding(horizontal=pad,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
             if(axis){
@@ -90,15 +111,20 @@ import java.time.LocalDate
                 }
                 Space(11)
             }
-            LedgerGlyph(e.category,if(small)36 else 39)
+            LedgerGlyph(e.category,if(small)37 else 41)
             Space(if(small)9 else 11)
             Column(Modifier.weight(1f)) {
                 Txt(e.name,16,ink.text,FontWeight.Medium,lines=if(scale>1.45)2 else 1)
                 Gap(4)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Txt(if(axis)note else e.at.hm()+" · "+note,12,ink.faint,
+                    val secondary = when {
+                        refund && (!chip || badge != "退款") -> compactNote + if (axis) "" else " · " + e.at.hm()
+                        axis -> note
+                        else -> e.at.hm()+" · "+note
+                    }
+                    Txt(secondary,13,ink.faint,
                         modifier=Modifier.weight(1f,false),lines=if(scale>1.35)2 else 1)
-                    if(badge.isNotEmpty() && !small && scale<1.2f) {
+                    if(chip) {
                         Space(5)
                         Box(Modifier.clip(RoundedCornerShape(5.dp)).background(color.copy(alpha=.105f))
                             .padding(horizontal=5.dp,vertical=1.dp)) {
@@ -110,7 +136,7 @@ import java.time.LocalDate
             Space(7)
             val percent=when {amount.length>12->.48f;axis->.326f;else->.40f}
             Column(Modifier.widthIn(max=this@BoxWithConstraints.maxWidth*percent),horizontalAlignment=Alignment.End) {
-                AmountText(amount,if(small)16 else 17,ink.color(e.kind),tracking=-.24,
+                AmountText(amount,if(small)17 else 18,ink.color(e.kind),tracking=-.24,
                     minSize=(10/scale).toInt().coerceIn(6,10))
                 Gap(4)
                 Txt(if(account==MANUAL)"手动记账" else account,12,ink.faint)
@@ -123,13 +149,13 @@ import java.time.LocalDate
 @Composable fun LedgerGlyph(category:String,size:Int=40) {
     val palette=ink
     val hue=if(palette.monochrome)palette.text else catColor(category)
-    val light=lerp(palette.paper,hue,if(palette.dark).205f else .115f)
-    val shade=lerp(palette.paper,hue,if(palette.dark).115f else .17f)
-    val shape=RoundedCornerShape((size*.334).dp)
+    val light=lerp(palette.paper,hue,if(palette.dark).25f else .10f)
+    val shade=lerp(palette.paper,hue,if(palette.dark).12f else .19f)
+    val shape=RoundedCornerShape((size*.32).dp)
     Box(Modifier.size(size.dp).clip(shape).background(Brush.linearGradient(listOf(light,shade)))
         .border(.6.dp,hue.copy(alpha=if(palette.dark).145f else .065f),shape),
         contentAlignment=Alignment.Center) {
-        Glyph(catIcon(category),(size*.54).toInt(),lerp(hue,palette.text,.11f))
+        Glyph(catIcon(category),(size*.55).toInt(),lerp(hue,palette.text,if(palette.dark).23f else .12f))
     }
 }
 @Composable fun QuickActions(e:Entry,close:()->Unit) {
@@ -157,49 +183,4 @@ import java.time.LocalDate
         Hairline(48)
         ActionRow(R.drawable.g_trash_2,"移到回收站",fg=ink.red) {del=true}
     }
-}
-
-@Composable fun BillPage() {
-    val n=nav;val b=book
-    val filter=n.billFilter
-    val query=n.billQuery
-    var selected by remember { mutableStateOf<Entry?>(null) }
-    val text=query.trim()
-    val period=remember(b,n.accountFilter,n.month,n.dayMode,n.selectedDay) {
-        b.accountEntries(n.accountFilter).within(if(n.dayMode)n.selectedDay else n.month.atDay(1),n.dayMode)
-    }
-    val rows=remember(period,filter,text) {
-        if(filter==0 && text.isEmpty())period else period.filter { e->
-            when(filter) { 1->e.kind!=Kind.IN;2->e.kind==Kind.IN;3->e.kind==Kind.REFUND;else->true } &&
-                (text.isEmpty() || b.matchesReceipt(e,text))
-        }
-    }
-    val days=remember(rows){ rows.groupByDay() }
-    Column(Modifier.fillMaxSize()) {
-        Top(n.periodLabel()+"账单")
-        Column(Modifier.padding(horizontal=16.dp)) {
-            FindBar(query){n.billQuery=it}
-            Segments(listOf("全部","净支出","收入","退款"),filter){n.billFilter=it}
-            Gap(11)
-            val t=remember(rows){rows.totals()}
-            Txt(n.accountFilter.ifBlank{"我的账本"}+"  ·  ${t.count} 笔　净支出 ${n.yuan(t.expense)}　收入 ${n.yuan(t.received)}",
-                12,ink.faint,lines=3)
-            Gap(11)
-        }
-        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp,0.dp,16.dp,25.dp)) {
-            if(rows.isEmpty())item { EmptyState("没有符合条件的账目","试试其他关键词或收支类型") }
-            days.forEach { (day,entries)->
-                item(key=day.toString()) { TimelineDay(day,entries.size) }
-                itemsIndexed(entries,key={_,e->e.id}){i,e->
-                    val radius=17.dp
-                    val t=if(i==0)radius else 0.dp
-                    val u=if(i==entries.lastIndex)radius else 0.dp
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(t,t,u,u)).background(ink.paper)) {
-                        TimelineEntry(e,i==0,i==entries.lastIndex) {selected=e}
-                    }
-                }
-            }
-        }
-    }
-    selected?.let { QuickActions(it) {selected=null} }
 }

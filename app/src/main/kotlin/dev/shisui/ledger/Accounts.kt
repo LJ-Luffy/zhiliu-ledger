@@ -13,7 +13,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
-fun Ledger.accountEntries(filter:String)=if(filter.isEmpty())posted else balances.firstOrNull{it.name==filter}?.entries.orEmpty()
 fun currency(v:Long)=if(v<0)"−¥"+money(-v) else "¥"+money(v)
 fun Navigator.yuan(v:Long)=if(masked)"••••" else currency(v)
 
@@ -33,9 +32,9 @@ fun Navigator.yuan(v:Long)=if(masked)"••••" else currency(v)
 @Composable fun AccountSelector(close:()->Unit) {
     val n=nav; val b=book
     Sheet("查看账本",close) {
-        Txt("只筛选首页和日历，不影响统计和备份。",13,ink.faint,lines=3)
+        Txt("只筛选账本和日历，不影响统计和备份。",13,ink.faint,lines=3)
         Gap(10)
-        BoxCard(padding=0) {
+        BoxCard(padding=0,color=ink.background) {
             (listOf("" to b.posted.size)+b.balances.map { it.name to it.entries.size }).forEachIndexed { i,(label,count)->
                 if(i>0)Hairline(68)
                 val active=n.accountFilter==label
@@ -43,7 +42,7 @@ fun Navigator.yuan(v:Long)=if(masked)"••••" else currency(v)
                     .padding(horizontal=15.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically) {
                     if(label.isEmpty()) BadgeIcon(R.drawable.g_book_open) else AccountBadge(label)
                     Space(12)
-                    Txt(label.ifBlank { "我的账本" },16,if(active)ink.primary else ink.text,
+                    Txt(label.ifBlank { "全部账户" },16,if(active)ink.primary else ink.text,
                         FontWeight.Medium,modifier=Modifier.weight(1f))
                     Txt("$count 笔",13,ink.faint)
                     Space(10)
@@ -63,7 +62,7 @@ fun Navigator.yuan(v:Long)=if(masked)"••••" else currency(v)
     val totals=remember(b){ b.posted.totals() }
     Column(Modifier.fillMaxSize()) {
         Top("账户管理") {
-            RoundAction(if(n.masked)R.drawable.g_eye_off else R.drawable.g_eye,if(n.masked)"显示金额" else "隐藏金额") { n.toggleMask() }
+            MaskButton()
             if(accounts.isNotEmpty()) RoundAction(R.drawable.g_plus,"添加账户",size=24){create=true}
         }
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(17.dp,8.dp,17.dp,28.dp)) {
@@ -73,7 +72,9 @@ fun Navigator.yuan(v:Long)=if(masked)"••••" else currency(v)
                         Txt(if(hasOpening)"账面总余额" else "累计结余",15,ink.caption,FontWeight.Medium)
                         Gap(12)
                         LargeAmount(b.balance,ink.title,illustrated=true)
-                        Gap(29)
+                        Gap(18)
+                        Box(Modifier.fillMaxWidth().height(.7.dp).background(ink.caption.copy(alpha=.24f)))
+                        Gap(14)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(14.dp)){
                             SummaryCell(if(hasOpening)"期初合计" else "累计收入",
                                 if(hasOpening)b.profile.opening.values.sum() else totals.received,
@@ -99,7 +100,7 @@ fun Navigator.yuan(v:Long)=if(masked)"••••" else currency(v)
                         Txt("${account.entries.size} 笔"+if(account.name in b.profile.opening)" · 已设期初" else "",12,ink.faint,lines=2)
                     }
                     Space(7)
-                    AmountText(n.yuan(account.balance),16,if(account.balance<0)ink.gold else ink.text,Modifier.widthIn(max=158.dp))
+                    AmountText(n.yuan(account.balance),16,if(!n.masked && account.balance<0)ink.gold else ink.text,Modifier.widthIn(max=158.dp))
                     Space(6);Glyph(R.drawable.g_chevron_right,15,ink.faint)
                 }
                 Gap(9)

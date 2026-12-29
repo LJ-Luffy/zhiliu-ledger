@@ -45,7 +45,7 @@ class TransferState {
     var result by n.transfer.result
     val tick=LocalTick.current
     val lastBackup=remember(tick) { n.options.store.getLong("lastBackup",0) }
-    val changed=remember(tick) { n.options.store.getBoolean("backupStale",true) }
+    val changed=remember(tick,b.version) { n.options.store.getBoolean("backupStale",true) }
     LaunchedEffect(refresh,b) { copies=n.repo.listCopies() }
     val staging=preview
     if(staging!=null) {
@@ -68,25 +68,8 @@ class TransferState {
             Secondary("重新打开账本",icon=R.drawable.g_refresh_cw) { n.runTask { n.repo.open() } }
             Gap(10)
         } else {
-            BoxCard(color=ink.soft) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Glyph(R.drawable.g_shield_check,23,ink.primary); Space(8)
-                    FitLabel("本机账本 · ${b.posted.size} 笔",17,Modifier.weight(1f,false),ink.primary,FontWeight.SemiBold)
-                }
-                Gap(7)
-                Txt(if (lastBackup>0) "上次导出并核验  ${lastBackup.displayDate()}" else "尚未导出加密备份",13,ink.primary,lines=3)
-                Gap(12)
-                if(lastBackup>0 && changed) {
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Glyph(R.drawable.g_circle_alert,16,ink.gold)
-                        Space(6)
-                        Txt("账本已有更新，换机前请重新导出",13,ink.gold,FontWeight.Medium,lines=2)
-                    }
-                    Gap(7)
-                }
-                Txt("更新请直接覆盖安装。换机、卸载或清除数据前，先导出加密备份。",13,ink.text,lines=5)
-            }
-            Gap(15)
+            BackupStatus(b.posted.size, lastBackup, changed)
+            Gap(17)
             Primary("导出加密备份",icon=R.drawable.g_file_key) { passwordDialog=true }
             Gap(10)
         }
@@ -97,8 +80,9 @@ class TransferState {
             Gap(12); Note(result,R.drawable.g_circle_check)
         }
         Gap(11)
-        Txt("把 .sui 文件拷到新手机，输入备份密码。预览后可以合并，也可以恢复整本账。",13,ink.faint,lines=8)
-        Gap(14)
+        Txt("换机时，将 .sui 文件复制到新手机。输入密码预览后，可合并账目或恢复整个账本。",
+            13, ink.faint, lines = 7)
+        Gap(22)
         BoxCard(padding=0) {
             if(!broken) {
                 ActionRow(R.drawable.g_file_spreadsheet,"导出 CSV 明细表","只供查看，不能用来恢复账本") {csvConfirm=true}
@@ -163,6 +147,50 @@ class TransferState {
     }
 }
 
+@Composable private fun BackupStatus(count: Int, last: Long, changed: Boolean) {
+    val current = last > 0 && !changed
+    val color = when {
+        current -> ink.gain
+        last > 0 -> ink.gold
+        else -> ink.primary
+    }
+    BoxCard(padding = 18) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BadgeIcon(if (current) R.drawable.g_shield_check else R.drawable.g_database,
+                color, color.copy(alpha = .12f), 44)
+            Space(13)
+            Column(Modifier.weight(1f)) {
+                Txt("本机账本", 14, ink.faint, FontWeight.Medium)
+                Gap(2)
+                Heading("$count 笔收支", 23, lines = 2)
+            }
+        }
+        Gap(15)
+        Hairline()
+        Gap(14)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Glyph(when {
+                current -> R.drawable.g_circle_check
+                last > 0 -> R.drawable.g_circle_alert
+                else -> R.drawable.g_file_key
+            }, 17, color)
+            Space(7)
+            Txt(when {
+                current -> "上次备份已核验"
+                last > 0 -> "账本有更新，请重新导出"
+                else -> "尚未导出加密备份"
+            }, 14, color, FontWeight.Medium, lines = 3)
+        }
+        Gap(5)
+        if (last > 0) {
+            Txt("上次导出  ${last.displayDate()}", 13, ink.faint, lines = 2)
+            Gap(4)
+        }
+        Txt("更新应用请直接覆盖安装。换机、卸载或清除数据前，请先导出并另存备份。",
+            13, ink.faint, lines = 6)
+    }
+}
+
 @Composable private fun PasswordDialog(create: Boolean,cancel: ()->Unit,error:String="",onEdit:()->Unit={},apply: (CharArray)->Unit) {
     val n=nav
     var p by remember { mutableStateOf("") }
@@ -203,9 +231,9 @@ class TransferState {
             Txt(data.label,14,ink.faint); Gap(10)
             BoxCard {
                 Txt("备份内有 ${from.posted.size} 笔收支",18,weight=FontWeight.Bold)
-                Gap(6);Txt("待确认 ${from.pending.size} 笔　回收站 ${from.trash.size} 笔",13,ink.faint)
+                Gap(6);Txt("待确认 ${from.pending.size} 笔　回收站 ${from.trash.size} 笔",13,ink.faint,lines=3)
                 if(from.posted.isNotEmpty()) {
-                    Gap(6);Txt("${from.posted.last().day} 至 ${from.posted.first().day}",13,ink.faint)
+                    Gap(6);Txt("${from.posted.last().day} 至 ${from.posted.first().day}",13,ink.faint,lines=2)
                 }
             }
             Gap(14)
@@ -220,7 +248,7 @@ class TransferState {
                     listOf("新增记录" to plan.added,"跳过相同记录或通知" to plan.ignored,"保留本机版本" to plan.conflicts.size,
                         "新增中需核对的相似项" to plan.toReview).forEach { (label,v)->
                         Row(Modifier.fillMaxWidth().padding(vertical=5.dp)) {
-                            Txt(label,14,ink.faint,modifier=Modifier.weight(1f)); Txt("$v",15,weight=FontWeight.Bold)
+                            Txt(label,14,ink.faint,modifier=Modifier.weight(1f),lines=3); Txt("$v",15,weight=FontWeight.Bold)
                         }
                     }
                 }
@@ -248,17 +276,32 @@ class TransferState {
             }
             Gap(14)
             BoxCard(color=ink.soft) {
-                Txt("导入后共 ${target.posted.size} 笔收支",16,ink.primary,FontWeight.SemiBold)
-                Gap(6); Txt("收入 ¥${n.amount(totals.received)}　净支出 ¥${n.amount(totals.expense)}",13,ink.primary,lines=3)
+                Txt("导入后共 ${target.posted.size} 笔收支",16,ink.primary,FontWeight.SemiBold,lines=2)
+                Gap(9)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SummaryCell("净支出", totals.expense, Modifier.weight(1f), ink.text, ink.faint)
+                    SummaryCell("收入", totals.received, Modifier.weight(1f), ink.text, ink.faint)
+                }
             }
             Gap(15)
         }
-        Column(Modifier.padding(18.dp)) {
-            Primary(if(replace) "确认恢复" else "确认合并",alert=replace&&!blank) {
-                if(replace&&!blank)ask=true else confirm(replace)
+        val submit = if (replace) "确认恢复" else "确认合并"
+        val commit = { if (replace && !blank) ask = true else confirm(replace) }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 475.dp) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(13.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Secondary("取消，不改动账本", Modifier.weight(1f), click = cancel)
+                    Primary(submit, Modifier.weight(1f), alert = replace && !blank, onClick = commit)
+                }
+            } else {
+                Column(Modifier.padding(17.dp)) {
+                    Primary(submit, alert = replace && !blank, onClick = commit)
+                    Gap(8)
+                    Secondary("取消，不改动账本", click = cancel)
+                }
             }
-            Gap(8)
-            Secondary("取消，不改动账本",click=cancel)
         }
     }
     if(ask) Confirm("确定替换本机账本？","备份外的记录将不再显示。替换前会保存本机副本，如果副本保存失败则停止本次恢复。","替换",true,{ask=false}){ ask=false;confirm(true) }

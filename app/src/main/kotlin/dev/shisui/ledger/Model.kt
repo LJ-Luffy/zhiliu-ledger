@@ -161,6 +161,13 @@ data class Profile(
     val opening: Map<String,Long> = emptyMap()
 ) {
     fun limit(month: YearMonth) = budgets[month.toString()] ?: budget
+    /** A value of zero explicitly suspends a month. Only restoring removes an override. */
+    internal fun withBudget(month: YearMonth?, value: Long): Profile {
+        require(value in 0..LIMIT_FEN)
+        return if (month == null) copy(budget = value)
+        else copy(budgets = budgets + (month.toString() to value))
+    }
+    internal fun restoreBudget(month: YearMonth) = copy(budgets = budgets - month.toString())
     fun categories(kind: Kind) = if (kind == Kind.IN) earnCategories.dropLast(1) + customIncome + "其他"
         else spendCategories.dropLast(1) + customSpend + "其他"
     fun checkValid(): Profile {
@@ -177,6 +184,7 @@ data class Profile(
 
 data class Ledger(val entries: List<Entry> = emptyList(), val profile: Profile = Profile()) {
     val posted by lazy { entries.filter { it.posted } }
+    internal val timeline by lazy { EntryTimeline(posted) }
     val pending by lazy { entries.filter { it.active && it.review.isNotBlank() } }
     val trash by lazy { entries.filterNot { it.active }.sortedByDescending { it.deleted } }
     val byId by lazy { entries.associateBy { it.id } }
@@ -230,7 +238,8 @@ data class Ledger(val entries: List<Entry> = emptyList(), val profile: Profile =
     }
     // A cheap proof of provenance for one primary row. It never owns an older ledger
     // or a mutable change log. copy(), imports and compound edits lose this shortcut.
-    private val version=Any()
+    // Identity for UI work keyed to a snapshot, without hashing every entry on a keystroke.
+    internal val version=Any()
     private var mutation:Mutation?=null
     internal class Mutation(val base:Any,val entry:Entry,val existing:Boolean)
     internal fun singleChangeFrom(previous:Ledger):Mutation? =
@@ -293,6 +302,7 @@ internal fun List<Entry>.groupByDay(zone:ZoneId=ZoneId.systemDefault()):Map<Loca
 
 fun validAccount(s:String)=s.isNotBlank() && s.length<=50 && s==s.trim() && s.none { it.isISOControl() }
 data class Balance(val name:String,val initial:Long,val entries:List<Entry>) {
+    internal val timeline by lazy { EntryTimeline(entries) }
     val totals=entries.totals()
     val balance=initial+totals.net
 }

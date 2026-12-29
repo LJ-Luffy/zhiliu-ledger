@@ -367,8 +367,8 @@ class Navigator(val host: MainActivity,private val scope: CoroutineScope) {
             LaunchedEffect(content.ledger,n.accountFilter) {
                 if(n.accountFilter.isNotEmpty() && content.ledger.balances.none {it.name==n.accountFilter}) n.accountFilter=""
             }
-            Column(Modifier.fillMaxSize()) {
-                PageMotion(n.page,Modifier.weight(1f)) {
+            NavigationFrame(n.page in tabs) { modifier ->
+                PageMotion(n.page,modifier) {
                     val page=n.page
                     saved.SaveableStateProvider(page.name) {
                     when(page) {
@@ -378,7 +378,6 @@ class Navigator(val host: MainActivity,private val scope: CoroutineScope) {
                         Page.CALENDAR -> CalendarPage()
                         Page.ACCOUNTS -> AccountsPage()
                         Page.ACCOUNT -> AccountPage()
-                        Page.BILLS -> BillPage()
                         Page.SETTINGS -> SettingsPage()
                         Page.AUTO -> AutoPage()
                         Page.BANK_CHECK -> BankCheckPage()
@@ -387,7 +386,7 @@ class Navigator(val host: MainActivity,private val scope: CoroutineScope) {
                         Page.TRANSFER -> TransferPage()
                         Page.EDIT -> Editor()
                         Page.DETAIL -> Detail()
-                        Page.SEARCH, Page.PENDING, Page.TRASH, Page.CATEGORY -> EntriesPage(n.page)
+                        Page.BILLS, Page.SEARCH, Page.PENDING, Page.TRASH, Page.CATEGORY -> EntriesPage(n.page)
                         Page.BUDGET -> BudgetPage()
                         Page.RULES -> RulesPage()
                         Page.GUIDE -> GuidePage()
@@ -395,7 +394,6 @@ class Navigator(val host: MainActivity,private val scope: CoroutineScope) {
                     }
                     }
                 }
-                if(n.page in tabs) Dock()
             }
             if(!n.busy && n.host.picker==null) n.host.digestDay?.let { day->
                 DailyDigest(day) { n.host.digestDay=null }

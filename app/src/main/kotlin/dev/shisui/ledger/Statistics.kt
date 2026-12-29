@@ -36,29 +36,53 @@ import kotlin.math.abs
     val focus=n.statDay
     val incoming=n.statIncome
     val spec=n.reportSpec()
-    val report=remember(b,spec){ MoneyReport(spec,b) }
-    val sources=n.byChannel
-    val categories=remember(report,incoming,sources){
-        report.rows.filter { (it.kind==Kind.IN)==incoming }
-            .groupBy { if(sources)it.source else it.category }.map { (name,rows)->
-                val totals=rows.totals()
-                Triple(name,if(incoming)totals.received else totals.expense,totals.count)
-            }.sortedByDescending { it.second }
+    // Always key the result to the displayed period. Never export the previous period
+    // while a large ledger is being aggregated, or map a tab's scroll to an empty list.
+    val report = if (b.entries.size < 1500) remember(b.version, spec) { MoneyReport(spec, b) }
+    else key(b.version, spec) {
+        produceState<MoneyReport?>(null) {
+            value = withContext(Dispatchers.Default) { MoneyReport(spec, b) }
+        }.value
     }
-    val total=categories.sumOf { it.second.coerceAtLeast(0) }
+    val sources = n.byChannel
+    val categories = remember(report, incoming, sources) {
+        val groups = if (sources) report?.bySource else report?.byCategory
+        groups.orEmpty().filter { it.count(incoming) > 0 }
+            .sortedByDescending { it.amount(incoming) }
+    }
+    val total = categories.sumOf { it.amount(incoming).coerceAtLeast(0) }
     val list=tabListState(Page.STATS)
+    @Composable fun PeriodChoices() {
+        Segments(listOf("日报","周报","月报","年报","自选"),period) { n.statPeriod=it }
+        if (period==4) CustomDates()
+        else PeriodSelector(if(period==1 && spec.end<timeWindow(period,focus).endInclusive)spec.subtitle else periodName(period,focus),
+            shiftPeriod(period,focus,-1).year>=1971,n.today !in spec.interval,
+            previous={n.statDay=shiftPeriod(period,focus,-1)},
+            next={n.statDay=shiftPeriod(period,focus,1).coerceAtMost(n.today)}) {
+            pickDate(n.host,focus,period){n.statDay=it}
+        }
+    }
     Column(Modifier.fillMaxSize()) {
-        Top("收支报告",false) { ExportReport(report) }
+        Top("收支报告",false) {
+            MaskButton()
+            if (report != null) ExportReport(report)
+            else TextButton(onClick = {}, enabled = false) {
+                Glyph(R.drawable.g_file_down, 17, ink.faint)
+                Space(6)
+                Txt("导出", 14, ink.faint)
+            }
+        }
+        if (report == null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 3.dp)) {
+                PeriodChoices()
+                Gap(12)
+                LinearProgressIndicator(Modifier.fillMaxWidth(), color = ink.primary)
+            }
+            return@Column
+        }
         LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(17.dp,3.dp,17.dp,30.dp)) {
             item("options") {
-                Segments(listOf("日报","周报","月报","年报","自选"),period) { n.statPeriod=it }
-                if (period==4) CustomDates()
-                else PeriodSelector(periodName(period,focus),
-                    shiftPeriod(period,focus,-1).year>=1971,n.today !in spec.interval,
-                    previous={n.statDay=shiftPeriod(period,focus,-1)},
-                    next={n.statDay=shiftPeriod(period,focus,1).coerceAtMost(n.today)}) {
-                    pickDate(n.host,focus,period){n.statDay=it}
-                }
+                PeriodChoices()
                 ReportSummary(report)
             }
             if(report.rows.isNotEmpty()){
@@ -73,21 +97,21 @@ import kotlin.math.abs
                         EmptyState(if(incoming)"暂无收入" else "暂无支出","",R.drawable.g_chart_pie,true)
                     }
                 }
-                itemsIndexed(categories,key={_,item->"group:"+item.first}) { index,cat->
-                    val amount=cat.second
+                itemsIndexed(categories,key={_,item->"group:"+item.label}) { index,cat->
+                    val amount=cat.amount(incoming)
                     val radius=19.dp
                     val top=if(index==0)radius else 0.dp
                     val end=if(index==categories.lastIndex)radius else 0.dp
-                    val color=if(sources)ink.flowIn else catColor(cat.first)
+                    val color=if(sources)ink.flowIn else catColor(cat.label)
                     val fraction=(amount.toFloat()/total.coerceAtLeast(1L)).coerceIn(0f,1f)
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(top,top,end,end)).background(ink.paper)
-                        .clickable {n.category=cat.first;n.push(Page.CATEGORY)}.padding(horizontal=15.dp,vertical=14.dp),
+                        .clickable {n.category=cat.label;n.push(Page.CATEGORY)}.padding(horizontal=15.dp,vertical=14.dp),
                         verticalAlignment=Alignment.CenterVertically) {
-                        if(sources)AccountBadge(cat.first) else LedgerGlyph(cat.first)
+                        if(sources)AccountBadge(cat.label) else LedgerGlyph(cat.label)
                         Space(12)
                         Column(Modifier.weight(1f)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                Txt(cat.first,15,weight=FontWeight.Medium,modifier=Modifier.weight(1f))
+                                Txt(cat.label,15,weight=FontWeight.Medium,modifier=Modifier.weight(1f))
                                 Space(7)
                                 Box(Modifier.weight(1.19f),contentAlignment=Alignment.CenterEnd) {
                                     AmountText(n.yuan(amount),16,tracking=-.2)
@@ -95,7 +119,7 @@ import kotlin.math.abs
                             }
                             Gap(6)
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                Txt("${cat.third} 笔",12,ink.faint)
+                                Txt("${cat.count(incoming)} 笔",12,ink.faint)
                                 Space(9)
                                 Box(Modifier.weight(1f).height(5.dp).clip(CircleShape).background(ink.pale)) {
                                     if(!n.masked)Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(CircleShape).background(color))
@@ -110,7 +134,7 @@ import kotlin.math.abs
                         Space(8);Glyph(R.drawable.g_chevron_right,16,ink.faint)
                     }
                 }
-                if(categories.any {it.second<0}) item {
+                if(categories.any {it.amount(incoming)<0}) item {
                     Gap(9);Txt("净退款单列，不计入支出占比。",12,ink.faint,lines=2)
                 }
             }
@@ -145,41 +169,12 @@ private fun percent(part:Long,total:Long)=String.format(Locale.ROOT,"%.1f%%",100
     val sums=report.totals
     var expanded by remember(report.spec) {mutableStateOf(false)}
     val big=LocalDensity.current.fontScale>1.45f
-    BoxCard(padding=16) {
-        val fields=listOf("净支出" to sums.expense,"收入" to sums.received,"结余" to sums.net)
-        if(big || fields.any { money(it.second).length>13 }){
-            fields.forEach { (title,amt)-> Fact(title,n.yuan(amt)) }
-        } else {
-            val size=if(fields.any{money(it.second).length>9})16 else 18
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-                fields.forEachIndexed { i,(title,amt)->
-                    Column(Modifier.weight(1f)) {
-                        Txt(title,13,ink.faint);Gap(5)
-                        AmountText(n.amount(amt),size,when {
-                            i==1->ink.flowIn
-                            i==2 && amt<0->ink.expense
-                            else->ink.text
-                        },Modifier.fillMaxWidth(),minSize=9,tracking=-.35)
-                    }
-                }
-            }
-        }
-        if(report.rows.isEmpty()) {
-            Gap(15)
-            EmptyState("这段时间没有收支","点日期可以查看其他时间",R.drawable.g_chart_no_axes_column,true)
-        } else {
-            Gap(16);Hairline();Gap(13)
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Txt(if(big)"趋势" else "收支趋势",15,weight=FontWeight.Medium,modifier=Modifier.weight(1f))
-                ColorKey("净支出",ink.flowOut)
-                Space(12)
-                ColorKey("收入",ink.flowIn)
-            }
-            Gap(10)
-            Trend(report)
+    BoxCard(padding=14) {
+        Trend(report)
+        if(report.rows.isNotEmpty()) {
             Gap(13);Hairline()
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable{expanded=!expanded}
-                .padding(top=11.dp,bottom=1.dp).heightIn(min=36.dp),verticalAlignment=Alignment.CenterVertically) {
+                .padding(top=8.dp).heightIn(min=40.dp),verticalAlignment=Alignment.CenterVertically) {
                 Txt(if(big)"${sums.count} 笔收支" else "共 ${sums.count} 笔  ·  日均净支出 ${n.yuan(report.mean)}",
                     13,ink.faint,modifier=Modifier.weight(1f),lines=2)
                 Space(6);Txt(if(expanded)"收起" else "详情",13,ink.primary,FontWeight.Medium)

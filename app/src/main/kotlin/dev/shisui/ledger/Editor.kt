@@ -8,7 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -37,6 +38,7 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
     val showMore=mutableStateOf(false)
     val edited=mutableStateOf(false)
     val resetAmount=mutableStateOf(digits.value.isNotEmpty())
+    val clearedAmount=mutableStateOf<String?>(null)
 
     // Called on a new manual draft. Never copy the payment ID, original timestamp,
     // notification references, memo or merge state into a refund.
@@ -72,13 +74,14 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
     var similar by remember { mutableStateOf<Entry?>(null) }
     var edited by draft.edited
     var resetAmount by draft.resetAmount
+    var clearedAmount by draft.clearedAmount
     val ime=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
     val focus=LocalFocusManager.current
     val scroll=rememberScrollState()
     val scope=rememberCoroutineScope()
     val feedback=LocalHapticFeedback.current
     var details by remember { mutableIntStateOf(-1) }
-    val categories=b.profile.categories(kind)
+    val categories=remember(b.profile,kind){ b.profile.categories(kind) }
     fun cancel() {
         if(edited) discard=true else n.back()
     }
@@ -114,67 +117,81 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
     fun press(key: String) {
         focus.clearFocus()
         if(scroll.value>0 && !scroll.isScrollInProgress)scope.launch {scroll.animateScrollTo(0)}
-        var amount=digits
-        if(resetAmount && key!="退格") amount=""
-        when (key) {
-            "清空" -> amount=""
-            "退格" -> amount=amount.dropLast(1)
-            "." -> if(!amount.contains('.')) amount=amount.ifEmpty { "0" }+"."
-            else -> {
-                if(amount=="0")amount=""
-                amount+=key
-            }
+        val state=AmountDraft(digits, resetAmount, clearedAmount)
+        val next=state.press(key)
+        if(next==null) {
+            n.toast("最多九位整数和两位小数")
+        } else if (next!=state) {
+            feedback.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+            digits=next.text
+            clearedAmount=next.cleared
+            resetAmount=next.replace
+            edited=true
         }
-        if(amount.substringBefore('.').length<=9 && amount.substringAfter('.',"").length<=2) {
-            if(resetAmount || amount!=digits) {
-                feedback.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                digits=amount; edited=true;resetAmount=false
-            }
-        } else n.toast("最多九位整数和两位小数")
     }
     val shortcuts=remember(categories,kind){
         val preferred=if(kind==Kind.IN)listOf("工资","转账","红包","奖金","副业","理财","其他")
             else listOf("餐饮","购物","交通","日用","住房","娱乐","医疗","转账","红包")
         (preferred.filter{it in categories}+categories).distinct()
     }
-    val accountName=account.ifBlank {initial?.let{b.accountFor(it.copy(account=""))} ?: source}
+    val accountName=account.ifBlank {initial?.let{b.accountFor(it.copy(account="",source=source))} ?: source}
     val form:@Composable (Modifier,KeypadLayout)->Unit={modifier,layout->
         val compact=layout.compact
         Column(modifier.verticalScroll(scroll).padding(horizontal=16.dp),
             verticalArrangement=Arrangement.SpaceEvenly) {
-            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
-                Gap(if(compact)2 else 12)
-                val tint=if(digits.isEmpty())ink.faint else ink.text
-                Row(Modifier.fillMaxWidth().heightIn(min=if(compact)52.dp else 86.dp)
-                    .padding(horizontal=8.dp).clip(RoundedCornerShape(14.dp)).clickable {
-                        focus.clearFocus();resetAmount=false
-                    },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
-                    AmountText("¥",if(compact)20 else 26,if(digits.isEmpty())ink.faint else ink.color(kind),Modifier.alignByBaseline())
-                    Space(9)
-                    AmountText(typedMoney(digits),if(compact)39 else 54,tint,
-                        Modifier.weight(1f,false).alignByBaseline(),weight=FontWeight(650),tracking=-1.1)
+            val tone = when (kind) {
+                Kind.OUT -> ink.primary
+                Kind.IN -> ink.gain
+                Kind.REFUND -> ink.teal
+            }
+            Column(Modifier.fillMaxWidth().glass(if (compact) 18 else 23)
+                .background(Brush.linearGradient(listOf(tone.copy(alpha = if (ink.dark) .105f else .065f), Color.Transparent)))
+                .padding(horizontal=if (compact) 8.dp else 15.dp,vertical=if (compact) 2.dp else 7.dp),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                val tint = if (digits.isEmpty()) ink.faint else ink.text
+                Box(Modifier.fillMaxWidth().heightIn(min=if(compact)56.dp else 92.dp)
+                    .clip(RoundedCornerShape(14.dp)).clickable(onClickLabel="继续输入金额") {
+                        focus.clearFocus()
+                        resetAmount=false
+                    }.semantics(mergeDescendants = true) {
+                        if (resetAmount) stateDescription = "新数字会替换原金额，点此改为追加"
+                    }, contentAlignment = Alignment.Center) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center) {
+                        AmountText("¥",if(compact)20 else 26,tone,Modifier.alignByBaseline())
+                        Space(5)
+                        AmountText(typedMoney(digits),if(compact)39 else 54,tint,
+                            Modifier.weight(1f,false).alignByBaseline().clip(RoundedCornerShape(10.dp))
+                                .background(if(resetAmount)tone.copy(alpha=.19f) else Color.Transparent).padding(horizontal=4.dp),
+                            weight=FontWeight(650),tracking=-1.3)
+                    }
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,
-                    horizontalArrangement=Arrangement.Center) {
+                if (resetAmount) {
+                    Txt("直接输入替换金额，点金额继续编辑",12,ink.faint,lines=2,center=true)
+                    Gap(5)
+                }
+                Hairline()
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
                     val short=LocalDensity.current.fontScale>1.4f || compact
-                    Row(Modifier.weight(1f,false).clip(CircleShape).heightIn(min=48.dp).clickable {
-                        pickDate(n.host,day){day=it;edited=true}
-                    }.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                        if(!short){Glyph(R.drawable.g_calendar_days,16,ink.faint,"日期");Space(6)}
-                        FitLabel(day.heading(n.today),14,tint=ink.faint)
+                    Row(Modifier.weight(1.03f).clip(CircleShape).heightIn(min=48.dp)
+                        .clickable(onClickLabel="选择日期") { pickDate(n.host,day){day=it;edited=true} }
+                        .padding(horizontal=5.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.Center) {
+                        if(!short){Glyph(R.drawable.g_calendar_days,16,tone);Space(6)}
+                        FitLabel(day.heading(n.today),14,Modifier.weight(1f,false),ink.text)
                     }
-                    Box(Modifier.clip(CircleShape).heightIn(min=48.dp).clickable {
-                        pickTime(n.host,time){time=it;edited=true}
-                    }.padding(horizontal=6.dp),contentAlignment=Alignment.Center) {
-                        Txt(timeLabel(time.hour*60+time.minute),14,ink.faint,FontWeight.Medium)
+                    Box(Modifier.clip(CircleShape).heightIn(min=48.dp).widthIn(min=55.dp,max=81.dp)
+                        .clickable(onClickLabel="选择时间"){ pickTime(n.host,time){time=it;edited=true} }
+                        .padding(horizontal=6.dp),contentAlignment=Alignment.Center) {
+                        AmountText(timeLabel(time.hour*60+time.minute),14,ink.text,weight=FontWeight.Medium)
                     }
-                    Space(7)
+                    Space(6)
                     Box(Modifier.width(.8.dp).height(15.dp).background(ink.faint.copy(alpha=.45f)))
-                    Space(7)
-                    Row(Modifier.weight(1f,false).clip(CircleShape).heightIn(min=48.dp)
-                        .clickable{showSources=true}.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                        if(!short){Glyph(R.drawable.g_wallet,17,ink.faint,"记入账户");Space(6)}
-                        FitLabel(accountName.take(8),14,Modifier.weight(1f,false),ink.faint)
+                    Space(6)
+                    Row(Modifier.weight(1.25f).clip(CircleShape).heightIn(min=48.dp)
+                        .clickable(onClickLabel="选择记入账户"){showSources=true}.padding(horizontal=4.dp),
+                        horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+                        if(!short){Glyph(R.drawable.g_wallet,17,tone);Space(6)}
+                        Txt(accountName,14,ink.text,FontWeight.Medium,Modifier.weight(1f,false))
                         Space(4)
                         Glyph(R.drawable.g_chevron_down,14,ink.faint)
                     }
@@ -185,7 +202,7 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
                 CategoryGrid(shortcuts,category,false,compact,layout.singleRow,{showMore=true}){cat->
                     if(category!=cat){category=cat;edited=true}
                 }
-                Gap(if(compact)7 else 15)
+                Gap(if(compact)5 else 10)
             }
             Row(Modifier.fillMaxWidth().padding(bottom=if(compact)5.dp else 13.dp).glass(17)
                 .padding(horizontal=7.dp,vertical=if(compact)0.dp else 3.dp),
@@ -224,12 +241,12 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
             if(wide) {
                 Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
                     form(Modifier.weight(1.08f).fillMaxHeight(),layout)
-                    QuickPad(Modifier.weight(1f),layout,action,valid,::press){save()}
+                    QuickPad(Modifier.weight(1f),layout,action,category,valid,clearedAmount!=null,::press){save()}
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     form(Modifier.weight(1f),layout)
-                    if(!ime)QuickPad(Modifier.fillMaxWidth(),layout,action,valid,::press){save()}
+                    if(!ime)QuickPad(Modifier.fillMaxWidth(),layout,action,category,valid,clearedAmount!=null,::press){save()}
                 }
             }
         }
@@ -246,7 +263,7 @@ class EntryDraft(initial: Entry?, date: LocalDate) {
         val requester=remember { FocusRequester() }
         LaunchedEffect(details) { requester.requestFocus() }
         fun field(i:Int)=if(i==details)Modifier.fillMaxWidth().focusRequester(requester) else Modifier.fillMaxWidth()
-        Field(who,"商户或对方（选填）",{ who=it;edited=true },field(0))
+        Field(who,"商户或对方（选填）",{ who=it;edited=true },field(0),next=true)
         Gap(9)
         Field(memo,"备注（选填）",{memo=it;edited=true},field(1),max=500,lines=3)
         if(who.isNotBlank()) SwitchRow("记住这个分类","下次相同商户和收支类型用「$category」",learn){learn=it}

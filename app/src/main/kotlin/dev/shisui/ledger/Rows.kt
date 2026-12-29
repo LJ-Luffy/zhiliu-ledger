@@ -65,7 +65,14 @@ fun LazyListScope.entryGroups(days: Map<LocalDate,List<Entry>>,today: LocalDate,
                 Space(7)
                 if(!review && !n.masked && !big && !largeAmount) {
                     if(t.received>0L) Txt("收 "+money(t.received),12,ink.gain)
-                    if(t.expense!=0L) { Space(9); Txt("支 "+money(t.expense),12,ink.faint) }
+                    if(t.paid>0L || t.refunds>0L) {
+                        Space(9)
+                        Txt(when {
+                            t.expense < 0L -> "净退款 " + money(-t.expense)
+                            t.refunds > 0L -> "净支出 " + money(t.expense)
+                            else -> "支 " + money(t.expense)
+                        },12,if(t.expense<0L)ink.teal else ink.faint)
+                    }
                 } else Txt("${lines.size} 笔",12,ink.faint)
             }
         }

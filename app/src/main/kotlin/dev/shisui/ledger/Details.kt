@@ -2,7 +2,6 @@ package dev.shisui.ledger
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,10 +14,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.time.LocalDate
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /** A paper edge with two cutouts. The gap is transparent so it inherits the page tint. */
@@ -166,70 +161,4 @@ import kotlin.math.abs
     link?.let { other -> Confirm("合并同一笔收支？","保留「${other.name}」的金额和分类，当前记录会作为关联信息保存，可从详情里拆分。","合并",false,{link=null}) {
         n.runTask { n.repo.link(e.id,other.id); n.back(); n.toast("已合并") }
     } }
-}
-
-private data class EntryQuery(val page:Page,val filter:Int,val query:String,val spec:ReportSpec?,
-    val income:Boolean,val category:String,val byChannel:Boolean) {
-    fun evaluate(b:Ledger,checkActive:()->Unit={}):EntrySections {
-        val list=when(page) {
-            Page.PENDING -> b.pending
-            Page.TRASH -> b.trash
-            Page.CATEGORY -> {
-                val span=checkNotNull(spec).interval.timestamps()
-                b.posted.filter { e->
-                    e.at in span && (e.kind==Kind.IN)==income && (if(byChannel)e.source else e.category)==category
-                }
-            }
-            else -> if(filter==0 && query.isEmpty())b.posted else b.posted.filterIndexed { i,e->
-                if(i%128==0)checkActive()
-                (filter==0 || filter==1+e.kind.ordinal) &&
-                    (query.isEmpty() || b.matchesReceipt(e,query))
-            }
-        }
-        checkActive()
-        return EntrySections(list.groupByDay(),list.totals())
-    }
-}
-private class EntrySections(val days:Map<LocalDate,List<Entry>>,val totals:Totals)
-
-@Composable fun EntriesPage(page: Page) {
-    val n=nav; val b=book
-    val filter=n.searchFilter
-    val request=EntryQuery(page,filter,n.query.trim(),if(page==Page.CATEGORY)n.reportSpec() else null,
-        n.statIncome,n.category,n.byChannel)
-    val sections=if(b.entries.size<600) remember(request,b){request.evaluate(b)}
-        else key(request) {
-            produceState<EntrySections?>(null,b) {
-                value=withContext(Dispatchers.Default) { request.evaluate(b) { ensureActive() } }
-            }.value
-        }
-    Column(Modifier.fillMaxSize()) {
-        val title=when(page) {
-            Page.PENDING->"待确认"
-            Page.TRASH->"回收站"
-            Page.CATEGORY->n.category+"明细"
-            else->"搜索账目"
-        }
-        Top(title)
-        Column(Modifier.padding(horizontal=18.dp)) {
-            if(page==Page.SEARCH) {
-                FindBar(n.query,global=true){n.query=it}
-                Segments(listOf("全部","支出","收入","退款"),filter) { n.searchFilter=it }
-            }
-            if(page==Page.PENDING && b.pending.isNotEmpty()) Note("核对金额和是否重复，确认前不计入收支。")
-            if(page==Page.TRASH && b.trash.isNotEmpty()) Note("这里的记录不计入收支，点开可以恢复。")
-            if((page==Page.CATEGORY || page==Page.SEARCH) && sections!=null){
-                val sums=sections.totals
-                Gap(12); Txt("共 ${sums.count} 笔　净支出 ${n.amount(sums.expense)}　收入 ${n.amount(sums.received)}",13,ink.faint,lines=2); Gap(5)
-            }
-        }
-        if(sections==null) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=18.dp),color=ink.primary)
-        } else LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,8.dp,18.dp,24.dp)) {
-            if(sections.days.isEmpty()) item {
-                EmptyState(when(page){Page.PENDING->"没有待确认的记录";Page.TRASH->"回收站是空的";else->"没有符合条件的记录"},"")
-            }
-            entryGroups(sections.days,n.today,page in listOf(Page.TRASH,Page.PENDING))
-        }
-    }
 }

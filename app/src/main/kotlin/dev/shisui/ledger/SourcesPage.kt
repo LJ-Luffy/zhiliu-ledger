@@ -21,7 +21,7 @@ import androidx.core.content.edit
 private val pinnedSources=listOf(WECHAT,ALIPAY,CMB,BOCOM,UNION,"掌上生活","买单吧",SMS)
 
 private fun Source.subtitle(limited:Boolean)=when(group) {
-    SourceGroup.MESSAGES -> if(limited)"当前仅限招行、交行的通知" else "仅识别银行发来的交易通知，不读短信箱"
+    SourceGroup.MESSAGES -> if(limited)"当前仅限招行、交行的通知" else "只看银行提醒，不读短信箱"
     SourceGroup.CREDIT -> institution
     SourceGroup.CUSTOM -> id
     SourceGroup.WALLET -> when(name) {
@@ -56,9 +56,14 @@ private fun Source.subtitle(limited:Boolean)=when(group) {
     Row(Modifier.fillMaxWidth().background(ink.paper),verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.weight(1f).then(action).heightIn(min=59.dp).padding(vertical=9.dp,horizontal=16.dp),
             verticalAlignment=Alignment.CenterVertically) {
+            if (LocalDensity.current.fontScale <= 1.3f && item.name in pinnedSources) {
+                if (item.name == SMS) ActionIcon(R.drawable.g_message_square_text,ink.gold)
+                else AccountBadge(item.name)
+                Space(11)
+            }
             Column(Modifier.weight(1f)) {
-                Txt(item.name,15,weight=FontWeight.Medium,lines=2)
-                if(info.isNotBlank()) { Gap(3); Txt(info,12,ink.faint,lines=4) }
+                Txt(item.name,16,weight=FontWeight.Medium,lines=2)
+                if(info.isNotBlank()) { Gap(3); Txt(info,13,ink.faint,lines=5) }
             }
             Space(9)
             if(!picker)Switch(checked,null,Modifier.height(40.dp))
@@ -297,7 +302,7 @@ private fun sourceIcon(group:SourceGroup?)=when(group) {
                         val top=if(first)18.dp else 0.dp
                         val bottom=if(last)18.dp else 0.dp
                         Column(Modifier.clip(RoundedCornerShape(top,top,bottom,bottom)).background(ink.paper)) {
-                            if(!first)Hairline(16)
+                            if(!first)Hairline(if(item.name in pinnedSources && !large) 65 else 16)
                             SourceRow(item,picker,item.id in selectedIds,options.limitedSms){ remove=item.id }
                         }
                     }

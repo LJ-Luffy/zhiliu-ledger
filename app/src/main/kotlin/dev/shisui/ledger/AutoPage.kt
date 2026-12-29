@@ -49,14 +49,14 @@ internal fun Navigator.applicationSettings() {
         status.unverified -> "已连接，未收到自检通知"
         !hasSources -> "选择通知来源"
         warning -> if(restricted)"已连接，后台运行受限" else "已连接，后台检查受限"
-        else -> "正在自动记账"
+        else -> "通知服务已连接"
     }
     val description=when {
         !enabled -> "暂停期间的收支不会补记。重新开启后，从下一条交易通知开始。"
         status.link==Link.CHECKING -> "正在向系统确认授权状态。"
         status.link==Link.UNSUPPORTED -> "工作资料或部分旧版低内存设备不支持通知监听。可在个人空间使用，或手动记账。"
         status.link==Link.UNKNOWN -> "系统暂时没有返回权限状态。请检查「通知使用权」，再回到这里。"
-        status.link==Link.NO_ACCESS -> "请在系统的「通知使用权」里选择知流记账。授权范围包括所有通知，知流只处理所选来源，不保存通知原文，不读历史账单。"
+        status.link==Link.NO_ACCESS -> "在「通知使用权」中选择知流记账。系统授权范围包括所有通知，知流只处理选中的来源，不保存原文，也不读取历史账单。"
         status.busy -> "通知使用权已开启，正在等待系统接通。通常需要几秒，无需反复切换权限。"
         status.link==Link.STALLED -> "系统尚未接通通知服务。请点下方重试，重连后可核对通知栏里仍在的银行提醒。"
         status.unverified -> if(Build.VERSION.SDK_INT>=31)
@@ -69,10 +69,10 @@ internal fun Navigator.applicationSettings() {
     BoxCard(color=when { ready->ink.soft; blocked && enabled->ink.butter; else->ink.paper }) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             if(enabled && status.busy) CircularProgressIndicator(Modifier.size(21.dp),strokeWidth=2.dp,color=ink.primary)
-            else Glyph(when { ready->R.drawable.g_circle_check;blocked && enabled->R.drawable.g_circle_alert;else->R.drawable.g_bell_ring },
-                23,if(blocked && enabled)ink.gold else ink.primary)
-            Space(10)
-            Heading(title,18,lines=3)
+            else ActionIcon(when { ready->R.drawable.g_circle_check;blocked && enabled->R.drawable.g_circle_alert;else->R.drawable.g_bell_ring },
+                when {ready->ink.gain;blocked && enabled->ink.gold;else->ink.primary})
+            Space(11)
+            Heading(title,19,lines=3)
         }
         Gap(9)
         Txt(description,14,ink.text,lines=12)
@@ -94,7 +94,7 @@ internal fun Navigator.applicationSettings() {
             }
             !status.active -> {
                 Gap(12)
-                Txt("「允许发送通知」只用于自检和晚报，不能代替通知使用权。",13,ink.faint,lines=5)
+                Txt("发送通知只用于自检和晚报，自动记账需要通知使用权。",13,ink.faint,lines=5)
                 Gap(15)
                 Primary(if(status.link==Link.UNKNOWN)"检查通知使用权" else "开启通知使用权",icon=R.drawable.g_bell){n.notificationAccess()}
             }
@@ -114,7 +114,7 @@ internal fun Navigator.applicationSettings() {
                     Gap(13)
                     Hairline()
                     Gap(12)
-                    Txt("最近处理　$last",13,if(latest?.status?.check==true)ink.gold else ink.text,lines=4)
+                    Txt("最近处理　$last",14,if(latest?.status?.check==true)ink.gold else ink.text,FontWeight.Medium,lines=4)
                     Gap(2)
                     Txt(time.displayDate(),12,ink.faint)
                 }
@@ -246,7 +246,7 @@ internal fun Navigator.applicationSettings() {
     }
     ScrollPage("自动记账") {
         StatusPanel(status,opts.capture,selected>0,latest)
-        Gap(14)
+        Gap(15)
         BoxCard(padding=0) {
             if(granted || status.active || !opts.capture) {
                 SwitchRow("自动记录收支",checked=opts.capture) {
@@ -263,17 +263,17 @@ internal fun Navigator.applicationSettings() {
                 ConnectionTest(status)
             }
         }
-        Gap(14)
+        Section("检查与帮助")
         BoxCard(padding=0) {
             ActionRow(R.drawable.g_landmark,"核对银行通知",
                 if(opts.bankRecoverySince>0)"重连补记已开启，也可手动核对" else "通知栏还有银行提醒时，可预览并补记") {
                 n.push(Page.BANK_CHECK)
             }
-            Hairline(16)
+            Hairline(61)
             ActionRow(R.drawable.g_test_tube_diagonal,"试一条通知","用示例或自填内容检查识别结果，不会入账") {
                 n.push(Page.SIMULATE)
             }
-            Hairline(16)
+            Hairline(61)
             FoldRow(R.drawable.g_circle_question_mark,"连接与漏记帮助",hint,help){help=!help}
             AnimatedVisibility(help) {
                 Column {

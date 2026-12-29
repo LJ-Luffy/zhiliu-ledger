@@ -55,15 +55,17 @@ internal fun ClosedRange<LocalDate>.timestamps(zone:ZoneId=ZoneId.systemDefault(
     start.atStartOfDay(zone).toInstant().toEpochMilli() until
         endInclusive.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
-data class TrendPoint(val tick: String,val label: String,val sums: Totals)
-data class Breakdown(val label: String,val sums: Totals)
+data class Breakdown(val label: String, val sums: Totals, val incomeCount: Int) {
+    internal fun count(incoming: Boolean) = if (incoming) incomeCount else sums.count - incomeCount
+    internal fun amount(incoming: Boolean) = if (incoming) sums.received else sums.expense
+}
 class MoneyReport(val spec: ReportSpec,ledger: Ledger) {
     private val zone=ZoneId.systemDefault()
     private val window=spec.interval.timestamps(zone)
-    val rows=ledger.posted.filter { it.at in window }.sortedByDescending { it.at }
+    val rows=ledger.timeline.inRange(window)
     val totals=rows.totals()
     val pending=ledger.pending.count { it.at in window }
-    val previous=spec.previous.timestamps(zone).let { period -> ledger.posted.filter { it.at in period }.totals() }
+    val previous=spec.previous.timestamps(zone).let { period -> ledger.timeline.inRange(period).totals() }
     val mean=java.math.BigDecimal.valueOf(totals.expense).divide(java.math.BigDecimal.valueOf(spec.days),0,java.math.RoundingMode.HALF_UP).longValueExact()
     private val dates=ArrayList<LocalDate>(rows.size)
     val daysWithRecords:Int
@@ -89,16 +91,16 @@ class MoneyReport(val spec: ReportSpec,ledger: Ledger) {
     val budget=if (spec.period==2) ledger.profile.limit(YearMonth.from(spec.start)) else 0L
 
     private fun breakdown(slot: (Entry)->String) = rows.groupBy(slot)
-        .map { Breakdown(it.key,it.value.totals()) }
+        .map { (name,items) -> Breakdown(name,items.totals(),items.count { it.kind==Kind.IN }) }
         .sortedWith(compareByDescending<Breakdown> { it.sums.expense }.thenByDescending { it.sums.received }.thenBy { it.label })
     private fun makeBuckets(): List<TrendPoint> {
         if (spec.period==0 || (spec.period==4 && spec.days==1L)) {
             val groups=rows.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).hour/4 }
-            return List(6) { i->TrendPoint("${i*4}时","${i*4} - ${i*4+3} 时",groups[i].orEmpty().totals()) }
+            return List(6) { i->TrendPoint("${i*4}时","${i*4} - ${i*4+3} 时",groups[i].orEmpty()) }
         }
         if (spec.period==3) {
             val groups=rows.indices.groupBy({ dates[it].monthValue },{ rows[it] })
-            return (1..spec.end.monthValue).map { m->TrendPoint("$m","${m}月",groups[m].orEmpty().totals()) }
+            return (1..spec.end.monthValue).map { m->TrendPoint("$m","${m}月",groups[m].orEmpty()) }
         }
         val span=when {
             spec.period==1 || spec.days<=7 -> 1L
@@ -122,7 +124,7 @@ class MoneyReport(val spec: ReportSpec,ledger: Ledger) {
                 spec.days>365 -> "$first 至 $last"
                 else->"${first.monthValue}/${first.dayOfMonth} - ${last.monthValue}/${last.dayOfMonth}"
             }
-            TrendPoint(short,long,groups[i.toLong()].orEmpty().totals())
+            TrendPoint(short,long,groups[i.toLong()].orEmpty())
         }
     }
 }
@@ -152,7 +154,7 @@ fun MoneyReport.appendices(detail:Boolean):List<List<ReportTable>> {
     table("分类汇总（续）","分类",byCategory.drop(7))
     table("收支来源","来源",bySource)
     table(when(spec.period) { 0->"分时汇总";1->"每日汇总";3->"每月汇总";else->"分段汇总" },"时段",
-        buckets.map { point-> Breakdown(point.label,point.sums) })
+        buckets.map { point-> Breakdown(point.label,point.sums,point.incomeCount) })
     commit()
     return result
 }

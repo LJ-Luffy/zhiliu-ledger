@@ -23,9 +23,9 @@ import androidx.compose.ui.unit.*
 @Composable fun SwitchTrack(labels:List<String>,selected:Int,modifier:Modifier=Modifier,compact:Boolean=false,
                             onSelect:(Int)->Unit) {
     val haptic=LocalHapticFeedback.current
-    val shape=RoundedCornerShape(if(compact)25.dp else 16.dp)
+    val shape=RoundedCornerShape(if(compact)25.dp else 18.dp)
     val tint=if(ink.dark)ink.paper else androidx.compose.ui.graphics.lerp(ink.background,ink.text,.048f)
-    val active=if(ink.dark)ink.soft else ink.paper
+    val active=if(compact)ink.primary else if(ink.dark)ink.soft else ink.paper
     BoxWithConstraints(modifier.selectableGroup()) {
         val span=maxWidth/labels.size
         val pos by animateDpAsState(span*selected,spring(stiffness=510f,dampingRatio=0.88f),label="选项")
@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.*
         Row(Modifier.fillMaxWidth()) {
             labels.forEachIndexed { i,label->
                 val on=selected==i
-                val tintText by animateColorAsState(if(on)ink.primary else ink.faint,tween(155),label="选项文字")
+                val tintText by animateColorAsState(if(!on)ink.faint else if(compact)ink.onPrimary else ink.primary,tween(155),label="选项文字")
                 Box(Modifier.weight(1f).clip(inner).selectable(on,role=Role.Tab) {
                     if(!on) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

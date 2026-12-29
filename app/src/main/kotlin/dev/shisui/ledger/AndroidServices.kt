@@ -149,10 +149,10 @@ object Evening {
         val dayKey=day.toString()
         if (!preview && options.store.getString("sentDay",null)==dayKey) return
         if (!preview && LocalTime.now().toSecondOfDay()<options.minute*60) return
-        val sums=book.posted.within(day,true).totals()
+        val sums=book.timeline.within(day,true).totals()
         val extra=book.pending.size
         val limit=book.profile.limit(java.time.YearMonth.from(day))
-        val over=limit>0 && book.posted.within(day,false).totals().expense>limit
+        val over=limit>0 && book.timeline.within(day,false).totals().expense>limit
         val text=if (options.lock) "点按解锁，查看今日收支"
         else if (options.amountsHidden) "打开账本，查看今日收支"
         else buildString {

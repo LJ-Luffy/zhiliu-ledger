@@ -13,6 +13,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -58,7 +63,7 @@ val reading = FontFamily(
 val titles=FontFamily(Font(R.font.serif_title,FontWeight.Bold))
 
 @Composable fun Heading(s:String,size:Int,modifier:Modifier=Modifier,color:Color=ink.text,lines:Int=1) {
-    Text(s,modifier,color=color,fontSize=size.sp,fontFamily=if(ink.folio.literary)titles else reading,
+    Text(s,modifier.semantics { heading() },color=color,fontSize=size.sp,fontFamily=if(ink.folio.literary)titles else reading,
         fontWeight=FontWeight.Bold,lineHeight=(size*1.4).sp,maxLines=lines,overflow=TextOverflow.Ellipsis,
         letterSpacing=(if(ink.folio.literary).5 else -.35).sp)
 }
@@ -106,8 +111,12 @@ val titles=FontFamily(Font(R.font.serif_title,FontWeight.Bold))
 }
 @Composable fun Primary(label: String,modifier: Modifier=Modifier,enabled: Boolean=true,
                         alert: Boolean=false,icon: Int?=null,onClick: ()->Unit) {
-    Button(onClick,modifier.fillMaxWidth().heightIn(min=51.dp),enabled,
-        shape=RoundedCornerShape(16.dp),
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed).975f else 1f,
+        spring(stiffness=850f,dampingRatio=.85f),label="按下主按钮")
+    Button(onClick,modifier.fillMaxWidth().heightIn(min=52.dp).graphicsLayer{scaleX=scale;scaleY=scale},enabled,
+        shape=RoundedCornerShape(17.dp),interactionSource=interaction,
         colors=ButtonDefaults.buttonColors(containerColor=if(alert) ink.red else ink.primary, contentColor=ink.onPrimary),
         contentPadding=PaddingValues(vertical=12.dp,horizontal=14.dp)) {
         if(icon!=null) { Glyph(icon,19,LocalContentColor.current); Space(8) }
@@ -129,18 +138,32 @@ val titles=FontFamily(Font(R.font.serif_title,FontWeight.Bold))
     Column(modifier.fillMaxWidth().glass(18,base=color)
         .then(if(click==null)Modifier else Modifier.clickable(onClick=click)).padding(padding.dp),content=content)
 }
+// A short heading should stay together, even beside two actions on a narrow screen.
+@Composable private fun BarHeading(label: String, size: Int, modifier: Modifier) {
+    if (label.length > 6) {
+        Heading(label, size, modifier, lines = 2)
+        return
+    }
+    val minimum = with(LocalDensity.current) { minOf(14.sp.value, 17.dp.toSp().value).sp }
+    BasicText(label, modifier.semantics { heading() }, maxLines = 1, softWrap = false,
+        style = TextStyle(color = ink.text, fontSize = size.sp, fontWeight = FontWeight.Bold,
+            fontFamily = if (ink.folio.literary) titles else reading,
+            letterSpacing = (if (ink.folio.literary) .5 else -.35).sp),
+        autoSize = TextAutoSize.StepBased(minimum, size.sp, .5.sp))
+}
+
 @Composable fun Top(title: String, back: Boolean=true,actions: @Composable RowScope.()->Unit={}) {
     val n=nav
     Row(Modifier.fillMaxWidth().heightIn(min=if(back)60.dp else 70.dp).padding(start=if(back) 5.dp else 21.dp,end=11.dp),
         verticalAlignment=Alignment.CenterVertically) {
         if(back) RoundAction(R.drawable.g_chevron_left,"返回",size=26) { n.back() }
-        Heading(title,if(back)20 else 25,Modifier.weight(1f))
+        BarHeading(title,if(back)20 else 26,Modifier.weight(1f))
         actions()
     }
 }
 @Composable fun Section(label: String,tail: String="",click: (()->Unit)?=null) {
     Row(Modifier.fillMaxWidth().heightIn(min=46.dp).padding(horizontal=2.dp),verticalAlignment=Alignment.CenterVertically) {
-        Heading(label,17,Modifier.weight(1f))
+        BarHeading(label,17,Modifier.weight(1f))
         if (tail.isNotEmpty()) {
             if(click==null) Txt(tail,13,ink.faint)
             else TextButton(onClick=click,contentPadding=PaddingValues(horizontal=3.dp)) {
@@ -150,25 +173,31 @@ val titles=FontFamily(Font(R.font.serif_title,FontWeight.Bold))
     }
 }
 @Composable fun Hairline(start: Int=0) = HorizontalDivider(Modifier.padding(start=start.dp),0.7.dp,ink.line)
+@Composable internal fun ActionIcon(icon: Int, tint: Color) {
+    val tone = if (ink.monochrome && tint != ink.red) ink.text else tint
+    Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp))
+        .background(tone.copy(alpha=if(ink.dark).12f else .095f)),
+        contentAlignment=Alignment.Center) { Glyph(icon,19,tone) }
+}
 @Composable fun ActionRow(icon: Int, label: String, hint: String="", end: String="",fg: Color=ink.primary,
                           showArrow: Boolean=true, onClick: () -> Unit) {
-    val stacked=end.isNotBlank() && LocalDensity.current.fontScale>1.36f
+    val stacked=end.isNotBlank() && (LocalDensity.current.fontScale>1.30f || end.length>11)
     Row(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(horizontal=16.dp,vertical=9.dp).heightIn(min=45.dp),
         verticalAlignment=Alignment.CenterVertically) {
-        Glyph(icon,21,fg); Space(13)
+        ActionIcon(icon,fg); Space(12)
         Column(Modifier.weight(1f)) {
-            Txt(label,15,weight=FontWeight.Medium,lines=2)
-            if(hint.isNotBlank()) { Gap(2); Txt(hint,12,ink.faint,lines=6) }
+            Txt(label,16,weight=FontWeight.Medium,lines=2)
+            if(hint.isNotBlank()) { Gap(3); Txt(hint,13,ink.faint,lines=7) }
             if(stacked){ Gap(2);Txt(end,13,ink.faint,lines=2) }
         }
-        if(!stacked && end.isNotBlank()) { Space(7); Txt(end,13,ink.faint) }
+        if(!stacked && end.isNotBlank()) { Space(7); Txt(end,13,ink.faint,FontWeight.Medium) }
         if(showArrow) { Space(7); Glyph(R.drawable.g_chevron_right,16,ink.faint) }
     }
 }
 @Composable fun SwitchRow(label: String,hint: String="",checked: Boolean,onChange:(Boolean)->Unit) {
     Row(Modifier.fillMaxWidth().toggleable(checked,role=Role.Switch,onValueChange=onChange).padding(vertical=8.dp,horizontal=15.dp).heightIn(min=45.dp),verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Txt(label,15,weight=FontWeight.Medium,lines=2)
+            Txt(label,16,weight=FontWeight.Medium,lines=2)
             if(hint.isNotEmpty()) { Gap(3); Txt(hint,12,ink.faint,lines=4) }
         }
         Space(10)
@@ -185,7 +214,7 @@ val titles=FontFamily(Font(R.font.serif_title,FontWeight.Bold))
 @Composable fun EmptyState(title: String,content: String,icon: Int=R.drawable.g_inbox,small: Boolean=false) {
     Column(Modifier.fillMaxWidth().padding(vertical=if(small)16.dp else 35.dp,horizontal=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         BadgeIcon(icon,size=if(small)42 else 54)
-        Gap(12); Txt(title,16,weight=FontWeight.SemiBold)
+        Gap(12); Txt(title,16,weight=FontWeight.SemiBold,lines=3,center=true)
         if (content.isNotBlank()) { Gap(6); Txt(content,13,ink.faint,lines=5,center=true) }
     }
 }

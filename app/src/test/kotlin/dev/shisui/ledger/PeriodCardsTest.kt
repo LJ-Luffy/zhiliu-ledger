@@ -22,7 +22,7 @@ class PeriodCardsTest {
         val first=day.withDayOfMonth(1).stamp()
         val start=day.stamp()
         val end=day.plusDays(1).stamp()
-        val rows=listOf(end,end-1,start,start-1,first,first-1).map {entry(it)}
+        val rows=EntryTimeline(listOf(end,end-1,start,start-1,first,first-1).map {entry(it)})
         assertEquals(listOf(end-1,start),rows.within(day,true).map {it.at})
         assertEquals(listOf(end-1,start,start-1,first),rows.within(day,false).map {it.at})
         assertEquals(listOf(end),rows.within(day.plusDays(1),false).map {it.at})
@@ -30,9 +30,9 @@ class PeriodCardsTest {
 
     @Test fun monthAndDayCardsAgreeWithYearBoundaryAndRefunds() {
         val day=LocalDate.of(2026,12,31)
-        val rows=listOf(entry(day.plusDays(1).stamp(),8000),
+        val rows=EntryTimeline(listOf(entry(day.plusDays(1).stamp(),8000),
             entry(day.stamp()+30,500,Kind.REFUND), entry(day.stamp(),1200),
-            entry(day.minusDays(1).stamp(),10000,Kind.IN))
+            entry(day.minusDays(1).stamp(),10000,Kind.IN)))
         val daily=rows.within(day,true).totals()
         assertEquals(700L,daily.expense)
         assertEquals(-700L,daily.net)

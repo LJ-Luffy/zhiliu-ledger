@@ -115,6 +115,21 @@ class LedgerBench : Instrumentation() {
         }
         monthly()
         run("report",11,::monthly)
+        // Replay the same 12 page swipes using both range lookups and a full scan.
+        // Timings are diagnostic. Only equivalence is a pass/fail condition.
+        val months = (0L..11L).map { period.start.minusMonths(it) }
+        val spans = months.map { (it..it.withDayOfMonth(it.lengthOfMonth())).timestamps() }
+        val expected = spans.map { range -> book.posted.filter { it.at in range }.totals() }
+        fun lookup() {
+            months.forEachIndexed { i, day -> check(book.timeline.within(day, false).totals() == expected[i]) }
+        }
+        fun scan() {
+            spans.forEachIndexed { i, span -> check(book.posted.filter { it.at in span }.totals() == expected[i]) }
+        }
+        lookup()
+        scan()
+        run("12-month-scan", 11, ::scan)
+        run("12-month-index", 11, ::lookup)
         var index=0
         fun append() {
             val i=++index

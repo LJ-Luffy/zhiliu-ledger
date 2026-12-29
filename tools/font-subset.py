@@ -20,7 +20,8 @@ def ambiguous_ideographs(font):
 
 for weight in ['Regular','Medium','Bold','Serif']:
     name='NotoSerifCJK-Bold' if weight=='Serif' else 'NotoSansCJK-'+weight
-    font=TTFont('/usr/share/fonts/opentype/noto/'+name+'.ttc',fontNumber=2)
+    # Keep the source timestamp so a repeated build of the same glyph set is reproducible.
+    font=TTFont('/usr/share/fonts/opentype/noto/'+name+'.ttc',fontNumber=2,recalcTimestamp=False)
     options=subset.Options()
     options.layout_features=['kern','ccmp','locl']
     sub=subset.Subsetter(options=options)
