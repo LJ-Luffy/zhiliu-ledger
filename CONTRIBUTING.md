@@ -12,6 +12,12 @@
 
 Windows 下使用 `gradlew.bat`。开发版包名为 `dev.shisui.ledger.debug`，显示为「知流记账·开发」。调试时请使用模拟器或独立测试设备，不要将真实账本导入测试包。无需准备服务端、支付 API 密钥或项目发布证书。
 
+### 维护中文字形和 PDF 报表
+
+源码已包含打包用的字体，正常构建不需要安装字库。界面新增汉字后，在安装了 Noto Sans CJK 和 Noto Serif CJK 简体中文字库的环境里，按 [子集脚本](tools/font-subset.py) 配置字体路径。1.3.0 在 Python 3 和 FontTools 4.29.1 下生成。运行 `python3 tools/font-subset.py`，检查常规、中等、粗体和衬线四个文件。保持字形授权声明与应用内资源一起分发。
+
+Android 写出的测试 PDF 使用 `FontFile2`。脚本把黑体的轮廓转换为 TrueType，并核对字符覆盖与字宽。把 OpenType 文件改扩展名无法完成转换。涉及报表的改动还要检查中文搜索、退款金额、续页、首尾页码以及附带明细时是否排除了备注。可用 [FontTools 子集工具](https://fonttools.readthedocs.io/en/latest/subset/index.html)和[曲线转换说明](https://fonttools.readthedocs.io/en/latest/pens/cu2quPen.html)对照脚本。
+
 ### 回放通知
 
 [回放说明和来源索引](docs/通知回放.md)列出了公开材料和测试边界。用虚构数据补充 [receipts.tsv](app/src/test/resources/receipts.tsv)。同一条样例会经过通知提取、解析、入账、重发和备份合并，新增的可入账样例还会自动派生失败、待审核和附加金额等反例。请按需在 [ReceiptSequenceTest.kt](app/src/test/kotlin/dev/shisui/ledger/ReceiptSequenceTest.kt) 中增加跨应用到达顺序和重复更新案例。
@@ -22,12 +28,14 @@ Windows 下使用 `gradlew.bat`。开发版包名为 `dev.shisui.ledger.debug`�
 
 ### 可选的通知和设备性能测试
 
-确认 ADB 仅连接到测试设备后执行以下命令。测试器只接受开发包，使用缓存目录里的合成账本，完成后移除临时数据。它先用 [Android 原生通知样例](app/src/androidTest/kotlin/dev/shisui/ledger/BankNotificationFixtures.kt) 检查分组、隐私占位、支付与退款、重复回调和加密重开账本，并用同一份 TSV 在 Android 系统中回放通知字段，再运行性能测试。样例在进程内创建，不会连接银行或投递到系统通知栏。
+确认 ADB 仅连接到测试设备后执行以下命令。测试器只接受开发包，使用缓存目录里的合成账本，完成后移除临时数据。它先用 [Android 原生通知样例](app/src/androidTest/kotlin/dev/shisui/ledger/BankNotificationFixtures.kt) 检查分组、隐私占位、支付与退款、重复回调和加密重开账本，并用同一份 TSV 在 Android 系统中回放通知字段，再用系统 PDF 阅读器渲染包含退款和 43 笔明细的测试月报，最后运行性能测试。样例在进程内创建，不会连接银行或投递到系统通知栏。
 
 ```sh
 ./gradlew :app:installDebug :app:installDebugAndroidTest
 adb shell am instrument -w -e count 10000 dev.shisui.ledger.debug.test/dev.shisui.ledger.LedgerBench
 ```
+
+同一轮会输出 `12-month-scan` 与 `12-month-index`。两者计算同一账本连续十二个月的合计，分别使用逐笔扫描、时间区间查找。先断言每个月的笔数、收入、付款和退款完全相同，再各记录 11 次耗时。结果用于排查回退，不作为帧率、整页打开速度或特定机型的承诺。
 
 如需验证真实的断开和重连回调，另用隔离的模拟器，允许开发包使用通知，保留至少一个来源并关闭「重连时自动补记」。以下测试会短暂断开开发包自己的通知服务，等待系统重新接通，核对新连接和时间记录。不会变更系统授权。
 
@@ -45,8 +53,10 @@ adb shell am instrument -w -r -e checkConnection rebind dev.shisui.ledger.debug.
 | 处理记录与银行通知补记 | `DeliveryLog.kt`、`BankCheck.kt`、`BankCheckPage.kt`、`Repository.kt` |
 | 新增来源、解析、合并相关通知 | `Sources.kt`、`NotificationFields.kt`、`BankReceipts.kt`、`ReceiptAmounts.kt`、`ReceiptTemplates.kt`、`PaymentParser.kt`、`Reconcile.kt` |
 | 持久化、备份与换机 | `Repository.kt`、`Vault.kt`、`Archive.kt`、`Transfer.kt` |
-| 统计、时段与 PDF | `Periods.kt`、`Statistics.kt`、`ReportPdf.kt` |
-| 主界面、外观和交互 | `MainActivity.kt`、`Home.kt`、`UiKit.kt`、`ThemeGallery.kt` |
+| 时间区间、账单和搜索 | `EntryTimeline.kt`、`LedgerOverview.kt`、`EntryQuery.kt`、`EntriesPage.kt` |
+| 统计、时段与 PDF | `Periods.kt`、`Statistics.kt`、`ReportSeries.kt`、`Trend.kt`、`ReportPdf.kt` |
+| 记账键盘和预算 | `Editor.kt`、`AmountDraft.kt`、`QuickPad.kt`、`BudgetPage.kt` |
+| 主界面、外观和交互 | `MainActivity.kt`、`Home.kt`、`Dock.kt`、`CalendarPage.kt`、`UiKit.kt`、`Lake.kt`、`ThemeGallery.kt` |
 
 资源已随源码提交。常规编译无需运行 `tools/` 下的素材生成脚本。改动字体或图标时，请核对[第三方声明](THIRD_PARTY_NOTICES.md)。
 
