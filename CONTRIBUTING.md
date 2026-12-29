@@ -43,6 +43,18 @@ adb shell am instrument -w -e count 10000 dev.shisui.ledger.debug.test/dev.shisu
 adb shell am instrument -w -r -e checkConnection rebind dev.shisui.ledger.debug.test/dev.shisui.ledger.LedgerBench
 ```
 
+同一台模拟器也可以运行下面的整组回归测试。将示例中的序列号换成目标模拟器。使用一次性的主用户环境，保持屏幕唤醒，勿使用装有个人数据的设备。测试会结束开发包进程，不能对正式包使用。
+
+```sh
+tools/check-connection.sh emulator-5554
+```
+
+- `audit` 移除开发包的周期检查，模拟回到前台，验证任务补回且连接未切换。
+- `rebind` 调用安卓的 `requestUnbind()`，确认出现新的连接回调。
+- `interrupted` 在已有连接上注入断开回调，核对一次性任务的参数。测试进程结束后，脚本只观察系统绑定和任务列表，不以命令启动检查。系统有可能在观察开始前就重新绑定，也可能因省电推迟检查。超时请确认系统状态再复查。
+
+脚本在模拟器端过滤系统输出，不写入通知内容。测试本身不会申请授权、修改来源或开启银行提醒补记。不要把个人通知、设备日志或账本提交到仓库。
+
 ## 代码入口
 
 业务与界面位于 [app/src/main/kotlin/dev/shisui/ledger](app/src/main/kotlin/dev/shisui/ledger)，[单元测试](app/src/test/kotlin/dev/shisui/ledger)与[设备测试](app/src/androidTest/kotlin/dev/shisui/ledger/LedgerBench.kt)分别维护。
