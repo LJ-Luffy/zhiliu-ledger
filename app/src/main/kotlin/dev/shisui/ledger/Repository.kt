@@ -233,7 +233,7 @@ class Repository(private val app: LedgerApp) {
         require(child.active && child.amount>0)
         commit(ledger.change(child.copy(parent="",review="",modified=now(),distinct=true)))
     }
-    fun receive(n: Notice) {
+    fun receive(n: Notice,previousIssue:Long?=null) {
         val session=app.listener.deliveries.session
         scope.launch {
             try {
@@ -248,7 +248,7 @@ class Repository(private val app: LedgerApp) {
                     return@launch
                 }
                 val old=book()
-                val captured=old.capture(n)
+                val captured=old.capture(n,previousIssue)
                 if(captured==null) {
                     app.listener.noteArrival(n,session,n.reasonForNoCapture())
                     return@launch

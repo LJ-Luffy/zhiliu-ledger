@@ -92,5 +92,27 @@ internal fun verifyBankNotifications(context:Context) {
     if(Build.VERSION.SDK_INT>=28) messaging.isGroupConversation=false
     val latest=checkNotNull(builder().setStyle(messaging).read())
     check(latest.body==refund && PaymentParser.parse(latest)?.kind==Kind.REFUND)
-    check(vault.open()==ledger)
+    ledger=vault.open().also { check(it==ledger) }
+
+    // Independently rebuilt notifications can get a new "when" even if the
+    // bank text and Android slot are identical. Persist the ambiguity once.
+    val slots=LivePostTimes()
+    val repeated=refund.replace("18.50","11.04").replace("08:25","10:03")
+    val before=ledger.posted.size
+    fun accept(delay:Long,tag:ResultTag) {
+        val time=issued+900_000+delay
+        val n=checkNotNull(builder().setWhen(time).setContentText(repeated).read(time+8))
+        val row=checkNotNull(ledger.capture(n,slots.previous(n)))
+        check(row.tag==tag) { "Unexpected tag for live refund update" }
+        if(ledger!=row.ledger)vault.save(ledger,row.ledger)
+        ledger=vault.open()
+        check(ledger==row.ledger)
+    }
+    accept(0,ResultTag.BOOKED)
+    accept(650,ResultTag.REVIEW)
+    accept(650,ResultTag.REPEAT)
+    check(ledger.posted.size==before+1 && ledger.pending.any { it.amount==1104L && it.kind==Kind.REFUND })
+    slots.removed("one-reused-key")
+    accept(950,ResultTag.BOOKED)
+    check(ledger.posted.size==before+2)
 }

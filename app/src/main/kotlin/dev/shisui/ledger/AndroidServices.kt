@@ -15,6 +15,7 @@ import java.time.ZonedDateTime
 
 class PaymentListener: NotificationListenerService() {
     private val token=Any()
+    private val posts=LivePostTimes()
     private val app get() = application as LedgerApp
     private var smsApp:String?=null
     private var smsCheckedAt=0L
@@ -32,6 +33,7 @@ class PaymentListener: NotificationListenerService() {
         app.listener.connected(token,this)
     }
     override fun onListenerDisconnected() {
+        posts.clear()
         app.listener.disconnected(token)
         super.onListenerDisconnected()
     }
@@ -39,6 +41,7 @@ class PaymentListener: NotificationListenerService() {
         // Some framework versions notify us of unbinding before destruction.
         // All three callbacks refer to the same owner; only the first can act.
         app.listener.disconnected(token)
+        posts.clear()
         return super.onUnbind(intent)
     }
     override fun onDestroy() {
@@ -79,6 +82,10 @@ class PaymentListener: NotificationListenerService() {
         }.sortedBy { it.posted }
     }
 
+    override fun onNotificationRemoved(sbn:StatusBarNotification) {
+        posts.removed(sbn.key)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         runCatching {
             if(!app.listener.owns(token)) return
@@ -107,8 +114,10 @@ class PaymentListener: NotificationListenerService() {
                 // Bad parcel data must not crash the listener or leave a silent bank failure.
                 skipped(DeliveryStatus.UNREADABLE)
                 return
-            } ?: return
-            app.repository.receive(notice)
+            } ?: return posts.removed(sbn.key)
+            val previous=posts.previous(notice,notification.extras.containsKey(Notification.EXTRA_MESSAGES))
+                ?.takeIf { it>=start }
+            app.repository.receive(notice,previous)
         }
     }
 }

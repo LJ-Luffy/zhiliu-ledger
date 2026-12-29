@@ -130,7 +130,9 @@ private fun Notice.previousBankEvents(row:Entry):Set<String> {
 
 /** Some apps update a short notification in place. An exact reference lets a later,
  * complete receipt fill its own placeholder without guessing from the time or amount. */
-fun Ledger.capture(notice: Notice): Capture? {
+fun Ledger.capture(notice: Notice): Capture? = capture(notice,null)
+
+internal fun Ledger.capture(notice:Notice,previousIssue:Long?):Capture? {
     val fresh=PaymentParser.parse(notice,profile) ?: return null
     val previousEvents=if(entries.isEmpty())emptySet() else notice.previousBankEvents(fresh)
     if(previousEvents.isNotEmpty())entries.firstOrNull { it.event in previousEvents }?.let {
@@ -161,6 +163,14 @@ fun Ledger.capture(notice: Notice): Capture? {
     }
     val prior=deliveries.singleOrNull()
     if(prior==null) {
+        // Some apps rebuild the same live notification with a new "when".
+        // Without an order ID even an identical update could be a second
+        // payment. Keep it for confirmation, never discard it or count twice.
+        if(previousIssue!=null && fresh.trade==namedRef && fresh.amount>0 && fresh.review.isEmpty()) {
+            val earlier=PaymentParser.parse(notice.copy(issued=previousIssue),profile)
+            if(earlier!=null && entries.any { it.automatic && it.event==earlier.event })
+                return record(fresh.copy(review="同一条通知多次更新，请核对是否为另一笔"))
+        }
         // Only an explicit reference can contradict a previous amount. Updating
         // a reusable Android slot with another price is normal for bank apps.
         if(fresh.amount>0 && fresh.trade!=namedRef && entries.any {
