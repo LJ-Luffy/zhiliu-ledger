@@ -23,15 +23,31 @@ import kotlinx.coroutines.withContext
 private object Pictures {
     private val full=LruCache<Int,ImageBitmap>(3)
     private val small=LruCache<Int,ImageBitmap>(Folio.entries.size)
+    @Volatile private var generation=0L
+    @Synchronized fun release() {
+        generation++
+        full.evictAll()
+        small.evictAll()
+    }
     private fun cache(preview:Boolean)=if(preview)small else full
     fun cached(id:Int,preview:Boolean)=cache(preview).get(id)
     suspend fun load(resources:Resources,id:Int,preview:Boolean):ImageBitmap=withContext(Dispatchers.IO) {
+        val requested=generation
         cached(id,preview) ?: BitmapFactory.decodeResource(resources,id,BitmapFactory.Options().apply {
             inSampleSize=if(preview)4 else 1
             inScaled=false
-        }).asImageBitmap().also { it.prepareToDraw();cache(preview).put(id,it) }
+        }).asImageBitmap().also {
+            it.prepareToDraw()
+            synchronized(this@Pictures) {
+                if(requested==generation)cache(preview).put(id,it)
+            }
+        }
     }
 }
+
+// Drop cache references only. Compose may still be drawing the selected
+// cover, so never recycle a bitmap or clear UI state from the listener.
+internal fun releaseGalleryCache()=Pictures.release()
 
 @Composable private fun scene(folio:Folio,preview:Boolean): ImageBitmap? {
     val resources=LocalResources.current

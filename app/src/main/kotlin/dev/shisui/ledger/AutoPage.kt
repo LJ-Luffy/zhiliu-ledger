@@ -1,7 +1,6 @@
 package dev.shisui.ledger
 
 import android.Manifest
-import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
@@ -28,14 +27,9 @@ internal fun Navigator.applicationSettings() {
 
 @Composable private fun StatusPanel(status:LinkState,enabled:Boolean,hasSources:Boolean,latest:Delivery?) {
     val n=nav
-    val restricted=remember(n.host.resumedAt) {
-        Build.VERSION.SDK_INT>=28 && runCatching {
-            n.host.getSystemService(ActivityManager::class.java).isBackgroundRestricted
-        }.getOrDefault(false)
-    }
-    val warning=enabled && hasSources && status.access==Access.GRANTED &&
-        (restricted || status.checkUnavailable)
-    val ready=enabled && hasSources && status.active && !status.unverified && !warning
+    val restricted=status.backgroundRestricted
+    val warning=enabled && hasSources && status.limited
+    val ready=enabled && hasSources && status.ready
     val blocked=status.link==Link.STALLED || status.link==Link.UNSUPPORTED || status.unverified || warning
     val title=when {
         !enabled -> "自动记账已暂停"

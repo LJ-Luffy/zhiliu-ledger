@@ -65,7 +65,12 @@ import java.time.LocalTime
         }
         Gap(15)
         BoxCard(padding=0) {
-            ActionRow(R.drawable.g_bell_ring,"自动记账",end=autoStatus,fg=if(capture && !noSource && status.active && !status.unverified)ink.gain else ink.primary) { n.push(Page.AUTO) }
+            ActionRow(R.drawable.g_bell_ring,"自动记账",end=autoStatus,fg=when {
+                !capture || noSource -> ink.primary
+                status.ready -> ink.gain
+                status.needsHelp -> ink.gold
+                else -> ink.primary
+            }) { n.push(Page.AUTO) }
             Hairline(61)
             ActionRow(R.drawable.g_moon_star,"每日晚报",end=reminder,fg=ink.chart[4]) { n.push(Page.EVENING) }
             if(b.pending.isNotEmpty()) {

@@ -9,54 +9,81 @@ import android.content.Context
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
-// Android can have the process removed without onDestroy. Only a system job
-// can still check in that case if no further callbacks or app launches occur.
-// This is a flexible opportunity, never an exact alarm or a foreground service.
+// System jobs can outlive an ordinary process exit. Neither can undo a force
+// stop or wake a device out of Doze on demand. Never use a repeating alarm.
 internal const val CONNECTION_JOB_ID=24701
+internal const val RETRY_JOB_ID=24702
 internal const val CHECK_INTERVAL_MS=15*60_000L
 internal const val CHECK_FLEX_MS=5*60_000L
+internal const val RETRY_MIN_MS=20_000L
+internal const val RETRY_TARGET_MS=45_000L
 
-internal fun syncConnectionCheck(context:Context,policy:CheckPolicy):Boolean {
-    if(policy==CheckPolicy.UNCHANGED)return true
+// Called from a serial IO dispatcher, independent of database loading and backup.
+internal fun syncConnectionCheck(context:Context,update:CheckUpdate):Boolean {
     val scheduler=context.getSystemService(JobScheduler::class.java)
-    val previous=scheduler.getPendingJob(CONNECTION_JOB_ID)
-    if(policy==CheckPolicy.CANCEL) {
-        if(previous!=null)scheduler.cancel(CONNECTION_JOB_ID)
-        return true
-    }
     val service=ComponentName(context,ConnectionCheckJob::class.java)
-    // Replacing a periodic job would keep moving the next run into the future.
-    if(previous!=null && previous.service==service && previous.isPeriodic && previous.isPersisted &&
-        previous.intervalMillis==CHECK_INTERVAL_MS && previous.flexMillis==CHECK_FLEX_MS)return true
-    val job=JobInfo.Builder(CONNECTION_JOB_ID,service)
-        .setPersisted(true)
-        .setPeriodic(CHECK_INTERVAL_MS,CHECK_FLEX_MS)
-        .build()
-    return scheduler.schedule(job)==JobScheduler.RESULT_SUCCESS
+    fun sync(id:Int,policy:CheckPolicy):Boolean {
+        if(policy==CheckPolicy.UNCHANGED)return true
+        val previous=scheduler.getPendingJob(id)
+        if(policy==CheckPolicy.CANCEL) {
+            if(previous!=null)scheduler.cancel(id)
+            return true
+        }
+        val periodic=id==CONNECTION_JOB_ID
+        // Replacing an existing job would keep postponing its next run.
+        if(previous!=null && previous.service==service && previous.isPeriodic==periodic &&
+            previous.isPersisted==periodic && (!periodic ||
+                (previous.intervalMillis==CHECK_INTERVAL_MS && previous.flexMillis==CHECK_FLEX_MS)))return true
+        val job=JobInfo.Builder(id,service).apply {
+            if(periodic) {
+                setPersisted(true)
+                setPeriodic(CHECK_INTERVAL_MS,CHECK_FLEX_MS)
+            } else {
+                // Registered only on actual loss. A fresh boot already has its
+                // own receiver. Android may defer this job beyond its target.
+                setMinimumLatency(RETRY_MIN_MS)
+                setOverrideDeadline(RETRY_TARGET_MS)
+            }
+        }.build()
+        return scheduler.schedule(job)==JobScheduler.RESULT_SUCCESS
+    }
+    // A vendor rejecting one request must not suppress the other one.
+    val once=runCatching { sync(RETRY_JOB_ID,update.once) }.getOrDefault(false)
+    val periodic=runCatching { sync(CONNECTION_JOB_ID,update.periodic) }.getOrDefault(false)
+    return periodic && once
 }
 
 class ConnectionCheckJob : JobService() {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
-    private var check:Job?=null
+    private val checks=mutableMapOf<Int,Job>()
 
     override fun onStartJob(params:JobParameters):Boolean {
-        if(params.jobId!=CONNECTION_JOB_ID)return false
-        val monitor=(application as LedgerApp).listener
-        // Let Android release the job immediately when no bind is necessary.
-        // Don't post a probe, touch the notification list or reset a live owner.
-        monitor.refresh()
-        if(!monitor.state.value.busy)return false
-        check?.cancel()
-        check=scope.launch {
-            // Allow the short bind sequence to complete even on a cold launch.
-            withTimeoutOrNull(16_000L) { monitor.state.first { !it.busy } }
-            jobFinished(params,false)
+        val id=params.jobId
+        if(id!=CONNECTION_JOB_ID && id!=RETRY_JOB_ID)return false
+        // Jobs can overlap. Finishing/cancelling one must never strand the other.
+        checks.remove(id)?.cancel()
+        checks[id]=scope.launch {
+            try {
+                val monitor=(application as LedgerApp).listener
+                val sync=monitor.refresh(opportunity=true,verifyChecks=true)
+                // Android may have started a cold process. Give the short
+                // recovery sequence time to receive a genuine connection.
+                withTimeoutOrNull(17_000L) {
+                    sync?.join()
+                    monitor.state.first { !it.busy && it.link!=Link.UNKNOWN }
+                }
+            } finally {
+                if(isActive && checks[id]===coroutineContext.job) {
+                    checks.remove(id)
+                    jobFinished(params,false)
+                }
+            }
         }
         return true
     }
+
     override fun onStopJob(params:JobParameters):Boolean {
-        check?.cancel()
-        check=null
+        checks.remove(params.jobId)?.cancel()
         return false
     }
     override fun onDestroy() {

@@ -64,6 +64,6 @@ private fun lastExit(context:Context,since:Long):String? {
         Txt(it+"。这条系统记录不能确定哪一笔漏记。",13,ink.faint,lines=5)
         Gap(6)
     }
-    Txt("收到断开信号后会自动尝试重连。后台检查由安卓调度，省电时可能推迟。已清除且未送达的通知无法找回。",14,ink.faint,lines=8)
+    Txt("收到断开信号后会立即尝试重连。若知流仍在后台且没有接通，解锁时还会再试。系统可能推迟后台检查。强行停止后，请重新打开知流。已清除且未送达的通知无法找回。",14,ink.faint,lines=10)
     Gap(10)
 }

@@ -17,7 +17,6 @@ class LedgerApp : Application() {
         super.onCreate()
         // Warm the preferences cache without waiting for disk on the main thread.
         getSharedPreferences("device",Context.MODE_PRIVATE)
-        repository.start()
         repository.scope.launch(Dispatchers.IO) { runCatching { Evening.createChannel(this@LedgerApp) } }
     }
 }
@@ -157,10 +156,20 @@ class Repository(private val app: LedgerApp) {
     private val vault by lazy { Vault(app) }
     private val mutable=MutableStateFlow<VaultState>(VaultState.Loading)
     val state=mutable.asStateFlow()
-    private fun book()=(state.value as? VaultState.Open)?.ledger ?: throw DataWarning("账本还未打开")
-    fun start() { scope.launch { open() } }
+    // A system-only wakeup must not decrypt the whole ledger. All paths below
+    // run on the same serial dispatcher, with no suspension between checking
+    // state and reading the vault. Never replace a live edit or retry Blocked
+    // implicitly if a receipt and the activity arrive at the same time.
+    private fun book():Ledger {
+        if(state.value===VaultState.Loading)readVault()
+        return (state.value as? VaultState.Open)?.ledger ?: throw DataWarning("账本还未打开")
+    }
+    fun start() { scope.launch { if(state.value===VaultState.Loading)readVault() } }
     suspend fun open()=withContext(dispatcher) {
         mutable.value=VaultState.Loading
+        readVault()
+    }
+    private fun readVault() {
         mutable.value=try { VaultState.Open(vault.open()) }
         catch(e: Exception) { VaultState.Blocked((e as? DataWarning)?.message ?: "暂时无法读取账本。原文件已保留，请检查可用空间，或使用下方的副本恢复。") }
     }
@@ -229,8 +238,10 @@ class Repository(private val app: LedgerApp) {
         scope.launch {
             try {
                 val settings=app.settings
-                if (!settings.capture || n.origin !in settings.selected || settings.sourceName(n.origin)!=n.source ||
-                    minOf(n.issued,n.posted)<settings.activeSince(n.origin,n.source)) return@launch
+                fun allowed()=settings.capture && n.origin in settings.selected &&
+                    settings.sourceName(n.origin)==n.source &&
+                    minOf(n.issued,n.posted)>=settings.activeSince(n.origin,n.source)
+                if(!allowed())return@launch
                 if(n.isOrdinaryMessage())return@launch
                 if(n.hidden || n.ambiguous) {
                     app.listener.noteArrival(n,session,n.reasonForNoCapture())
@@ -242,6 +253,8 @@ class Repository(private val app: LedgerApp) {
                     app.listener.noteArrival(n,session,n.reasonForNoCapture())
                     return@launch
                 }
+                // Opening a large vault can outlast a change of capture settings.
+                if(!allowed())return@launch
                 commit(captured.ledger)
                 app.listener.deliveries.add(session,captured.delivery(n))
                 app.settings.mark(n.source+" · "+captured.tag.label)

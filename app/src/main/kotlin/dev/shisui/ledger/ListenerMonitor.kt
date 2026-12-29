@@ -24,6 +24,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -32,7 +34,7 @@ internal class ListenerMonitor(private val app:LedgerApp) {
     private val component=ComponentName(app,PaymentListener::class.java)
     private val manager get()=app.getSystemService(NotificationManager::class.java)
     private val handler=Handler(Looper.getMainLooper())
-    private val plan=ConnectionPlan()
+    private val plan=ConnectionPlan(previouslyGranted=app.settings.enabledSince>0L)
     private val mutable=MutableStateFlow(LinkState())
     val state=mutable.asStateFlow()
     val deliveries=DeliveryLog { d->runCatching { app.settings.noteBank(d) } }
@@ -48,12 +50,15 @@ internal class ListenerMonitor(private val app:LedgerApp) {
     }
     private val retry=Runnable { refresh() }
     private val enabled get()=app.settings.capture && app.settings.hasSources
+    private val checkDispatcher=Dispatchers.IO.limitedParallelism(1)
     private var checkPolicyRequested:CheckPolicy?=null
-    private var waitingForUnlock=false
-    private val unlock=object:BroadcastReceiver() {
+    private var checkRevision=0L
+    private var pendingLoss:Long?=null
+    private var waitingForWake=false
+    private val wake=object:BroadcastReceiver() {
         override fun onReceive(context:Context,intent:Intent) {
-            if(intent.action==Intent.ACTION_USER_PRESENT && waitingForUnlock)
-                refresh(manual=state.value.link==Link.STALLED)
+            if(waitingForWake && (intent.action==Intent.ACTION_SCREEN_ON ||
+                    intent.action==Intent.ACTION_USER_PRESENT))refresh(opportunity=true)
         }
     }
     private val changes=SharedPreferences.OnSharedPreferenceChangeListener { _,key->
@@ -61,27 +66,30 @@ internal class ListenerMonitor(private val app:LedgerApp) {
     }
     init { app.settings.store.registerOnSharedPreferenceChangeListener(changes) }
 
-    private fun updateChecks(access:Access,link:Link) {
+    private fun updateChecks(access:Access,link:Link,lost:Boolean=false,verify:Boolean=false):Job? {
         val policy=checkPolicy(access,enabled,!unsupported)
-        // Only listen for unlocks while a granted service is missing. Never
-        // record unlocks, wake the device or install a manifest screen receiver.
-        val wait=policy==CheckPolicy.ENABLE && link!=Link.ONLINE
-        if(wait && !waitingForUnlock) {
-            waitingForUnlock=runCatching {
-                ContextCompat.registerReceiver(app,unlock,IntentFilter(Intent.ACTION_USER_PRESENT),
-                    ContextCompat.RECEIVER_NOT_EXPORTED)
+        // A wake signal can arrive before an unlock. Register only while
+        // disconnected; do not save screen events, times or usage history.
+        val wait=link!=Link.ONLINE && (policy==CheckPolicy.ENABLE ||
+            (policy==CheckPolicy.UNCHANGED && waitingForWake))
+        if(wait && !waitingForWake) {
+            waitingForWake=runCatching {
+                val filter=IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_SCREEN_ON) }
+                ContextCompat.registerReceiver(app,wake,filter,ContextCompat.RECEIVER_NOT_EXPORTED)
             }.isSuccess
-        } else if(!wait && waitingForUnlock) {
-            runCatching { app.unregisterReceiver(unlock) }
-            waitingForUnlock=false
+        } else if(!wait && waitingForWake) {
+            runCatching { app.unregisterReceiver(wake) }
+            waitingForWake=false
         }
-        if(policy==CheckPolicy.UNCHANGED || policy==checkPolicyRequested)return
+        val update=checkUpdate(policy,checkPolicyRequested,link==Link.ONLINE,lost,verify) ?: return null
         checkPolicyRequested=policy
-        // Serialize changes so a quick pause/resume cannot race an old cancel.
-        app.repository.scope.launch {
-            val success=runCatching { syncConnectionCheck(app,policy) }.getOrDefault(false)
+        val revision=++checkRevision
+        // Serialize even enable -> cancel -> enable. Protect the UI from a
+        // late result of either of the first two requests.
+        return app.repository.scope.launch(checkDispatcher) {
+            val success=runCatching { syncConnectionCheck(app,update) }.getOrDefault(false)
             handler.post {
-                if(checkPolicyRequested==policy) {
+                if(revision==checkRevision) {
                     if(!success)checkPolicyRequested=null
                     mutable.value=mutable.value.copy(checkUnavailable=!success && policy==CheckPolicy.ENABLE)
                 }
@@ -96,13 +104,18 @@ internal class ListenerMonitor(private val app:LedgerApp) {
     private val timeout=Runnable { if(testTag!=null) finish(Probe.TIMEOUT) }
 
     fun foreground() {
+        val restricted=Build.VERSION.SDK_INT>=28 && runCatching {
+            app.getSystemService(ActivityManager::class.java).isBackgroundRestricted
+        }.getOrDefault(false)
+        mutable.value=mutable.value.copy(backgroundRestricted=restricted)
         if(mutable.value.probe==Probe.POST_BLOCKED && runCatching {
                 manager.areNotificationsEnabled() && manager.getNotificationChannel(TEST_CHANNEL)?.importance!=NotificationManager.IMPORTANCE_NONE
             }.getOrDefault(false)) finish(Probe.IDLE)
         if(!watching) watching=runCatching {
             app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(ENABLED),false,observer)
         }.isSuccess
-        refresh()
+        // Reconcile with the system even if our previous schedule succeeded.
+        refresh(opportunity=true,verifyChecks=true)
     }
     fun background() {
         if(watching) runCatching { app.contentResolver.unregisterContentObserver(observer) }
@@ -129,24 +142,33 @@ internal class ListenerMonitor(private val app:LedgerApp) {
             }.getOrDefault(false))
     }
 
-    fun refresh(manual:Boolean=false, lost:Boolean=false) {
+    // A short-lived receiver or JobService can wait for the scheduling IPC
+    // before telling Android that it is finished. Never wait on the UI thread.
+    fun refresh(manual:Boolean=false, lost:Boolean=false, opportunity:Boolean=false, verifyChecks:Boolean=false):Job? {
         handler.removeCallbacks(retry)
         val access=access()
         if(access==Access.DENIED && app.settings.enabledSince!=0L)app.settings.enabledSince=0L
-        if(lost && enabled && access==Access.GRANTED) {
-            app.settings.store.edit { putLong("listenerLost",now());remove("listenerRestored") }
+        if(lost)pendingLoss=now()
+        if(!enabled || unsupported || access==Access.DENIED)pendingLoss=null
+        // Do not assume a grant after a failed IPC. Retain only the time of
+        // this loss until we can recheck permission or Android connects again.
+        val loss=pendingLoss?.takeIf { access==Access.GRANTED }
+        if(loss!=null) {
+            app.settings.store.edit { putLong("listenerLost",loss);remove("listenerRestored") }
+            pendingLoss=null
         }
-        val step=plan.evaluate(SystemClock.elapsedRealtime(),access,unsupported,manual,enabled)
+        val step=plan.evaluate(SystemClock.elapsedRealtime(),access,unsupported,manual,enabled,opportunity)
         if(step.link!=Link.ONLINE) {
             reader=null
             if(mutable.value.probe!=Probe.IDLE)finish(Probe.IDLE)
             deliveries.clear()
         }
         mutable.value=mutable.value.copy(link=step.link,access=access)
-        updateChecks(access,step.link)
+        val checks=updateChecks(access,step.link,lost=loss!=null,verify=verifyChecks || manual)
         if(step.action==Recovery.REFRESH) announceService()
         if(step.action!=Recovery.NONE) runCatching { NotificationListenerService.requestRebind(component) }
         step.waitMs?.let { handler.postDelayed(retry,it) }
+        return checks
     }
 
     // A force-stop can leave the listener approved but absent from the live services.
@@ -176,13 +198,18 @@ internal class ListenerMonitor(private val app:LedgerApp) {
         val options=app.settings
         val returning=options.enabledSince>0L
         if(!returning)options.enabledSince=at
-        val lost=options.store.getLong("listenerLost",0L)
-        if(enabled && lost in options.enabledSince..at && !options.store.contains("listenerRestored"))
-            options.store.edit { putLong("listenerRestored",at) }
+        val loss=pendingLoss
+        pendingLoss=null
+        val lost=loss ?: options.store.getLong("listenerLost",0L)
+        if(enabled && lost in options.enabledSince..at && (loss!=null || !options.store.contains("listenerRestored")))
+            options.store.edit {
+                putLong("listenerLost",lost)
+                putLong("listenerRestored",at)
+            }
         reader=service
         mutable.value=LinkState(Link.ONLINE,Access.GRANTED,connectedAt=at,
-            checkUnavailable=mutable.value.checkUnavailable)
-        updateChecks(Access.GRANTED,Link.ONLINE)
+            checkUnavailable=mutable.value.checkUnavailable,backgroundRestricted=mutable.value.backgroundRestricted)
+        updateChecks(Access.GRANTED,Link.ONLINE,verify=true)
         if(returning && options.capture && options.bankRecoverySince>0L)
             app.repository.onBankReconnect(deliveries.session,at,options.bankRecoverySince)
     }

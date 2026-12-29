@@ -2,7 +2,9 @@ package dev.shisui.ledger
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.job.JobScheduler
 import android.content.ContextWrapper
+import android.os.SystemClock
 import android.os.Bundle
 import android.os.SystemClock.elapsedRealtimeNanos
 import java.io.File
@@ -20,11 +22,11 @@ import kotlinx.coroutines.flow.first
  */
 class LedgerBench : Instrumentation() {
     private var count=10_000
-    private var rebind=false
+    private var checkConnection:String?=null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         count=arguments?.getString("count")?.toIntOrNull()?.coerceIn(100,30_000) ?: count
-        rebind=arguments?.getString("checkConnection")=="rebind"
+        checkConnection=arguments?.getString("checkConnection")
         start()
     }
     private fun line(s:String)=sendStatus(0, Bundle().apply { putString("stream","$s\n") })
@@ -32,11 +34,13 @@ class LedgerBench : Instrumentation() {
         val result=runCatching {
             val app=targetContext.applicationContext as LedgerApp
             check(app.packageName=="dev.shisui.ledger.debug")
-            if(rebind) {
-                verifyRebind(app)
+            val test=checkConnection
+            if(test!=null) {
+                verifyConnection(app,test)
                 return@runCatching
             }
-            // Wait until the debug app has initialized its Keystore if this is first launch.
+            // A background-only process starts with a closed vault.
+            app.repository.start()
             runBlocking { withTimeout(20_000L) { app.repository.state.first { it !is VaultState.Loading } } }
             val root=File(app.cacheDir, "synthetic-"+UUID.randomUUID())
             check(root.mkdir())
@@ -58,19 +62,61 @@ class LedgerBench : Instrumentation() {
         }
         finish(if(result.isSuccess)Activity.RESULT_OK else Activity.RESULT_CANCELED,Bundle().apply {
             putString("stream",result.exceptionOrNull()?.stackTraceToString() ?:
-                if(rebind)"verified listener rebind\n" else "verified $count rows\n")
+                if(checkConnection!=null)"verified listener $checkConnection\n" else "verified $count rows\n")
         })
     }
 
     // Opt-in, debug-only integration test. Do not modify grants, trigger a
     // payment, read other notifications or change the user's capture settings.
-    private fun verifyRebind(app:LedgerApp) {
+    private fun verifyConnection(app:LedgerApp,test:String) {
         check(app.settings.capture && app.settings.hasSources)
         check(app.settings.bankRecoverySince==0L) { "Use an isolated debug install with bank recovery off." }
         val connection=app.listener
         runOnMainSync { connection.refresh() }
         val before=runBlocking { withTimeout(25_000L) { connection.state.first { it.active } } }
         val session=connection.deliveries.session
+        val scheduler=app.getSystemService(JobScheduler::class.java)
+        fun awaitCondition(predicate:()->Boolean) {
+            val until=SystemClock.elapsedRealtime()+3_000L
+            while(!predicate()) {
+                check(SystemClock.elapsedRealtime()<until) { "Scheduler did not converge for $test" }
+                SystemClock.sleep(15L)
+            }
+        }
+        fun periodic()=scheduler.getPendingJob(CONNECTION_JOB_ID)?.let {
+            it.isPeriodic && it.isPersisted && it.intervalMillis==CHECK_INTERVAL_MS && it.flexMillis==CHECK_FLEX_MS
+        }==true
+        fun oneShot()=scheduler.getPendingJob(RETRY_JOB_ID)
+        awaitCondition { periodic() && oneShot()==null }
+        check(app.repository.state.value===VaultState.Loading) { "Connection check unexpectedly opened a ledger" }
+        when(test) {
+            "audit" -> {
+                // Simulate a vendor dropping a scheduled job, then return to
+                // the app without restarting the process or toggling access.
+                scheduler.cancel(CONNECTION_JOB_ID)
+                check(!periodic())
+                runOnMainSync { connection.foreground();connection.background() }
+                awaitCondition { periodic() }
+                check(connection.state.value.active && connection.deliveries.session==session && oneShot()==null)
+                line("Evicted periodic job restored with the same live listener")
+                return
+            }
+            "interrupted" -> {
+                // Inject the lifecycle signal only. Finishing instrumentation
+                // subsequently ends the process. An external observer checks
+                // whether the real system job later restores the listener.
+                runOnMainSync { connection.bankReader(session).onListenerDisconnected() }
+                awaitCondition { oneShot()!=null }
+                val job=checkNotNull(oneShot())
+                check(!job.isPeriodic && !job.isPersisted && job.minLatencyMillis==RETRY_MIN_MS &&
+                    job.maxExecutionDelayMillis==RETRY_TARGET_MS && periodic())
+                check(!connection.state.value.active)
+                line("Simulated disconnect registered an independent one-off job")
+                return
+            }
+            "rebind" -> Unit
+            else -> error("Unknown connection check")
+        }
         val started=elapsedRealtimeNanos()
         runOnMainSync { connection.bankReader(session).requestUnbind() }
         runBlocking {
@@ -82,6 +128,7 @@ class LedgerBench : Instrumentation() {
         val lost=app.settings.store.getLong("listenerLost",0L)
         val restored=app.settings.store.getLong("listenerRestored",0L)
         check(lost>=before.connectedAt && restored>=lost)
+        awaitCondition { periodic() && oneShot()==null }
         line("Android confirmed new connection after requested unbind in "+elapsed+" ms")
     }
     private fun measure(vault:Vault) {

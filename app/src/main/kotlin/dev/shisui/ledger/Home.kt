@@ -30,14 +30,14 @@ import kotlin.math.abs
     val recent=overview.recent
     val tick=LocalTick.current
     val status by n.app.listener.state.collectAsStateWithLifecycle()
-    val live=status.active && !status.unverified && n.options.capture && remember(tick){n.options.hasSources}
+    val configured=n.options.capture && remember(tick){n.options.hasSources}
     val pending=b.pending.size
     val budget=if(filter.isEmpty() && !n.dayMode)b.profile.limit(n.month) else 0L
     var accounts by remember {mutableStateOf(false)}
     var quick by remember {mutableStateOf<Entry?>(null)}
     val list=tabListState(Page.HOME)
     val first=b.entries.isEmpty()
-    val disconnected=n.options.capture && status.needsHelp && !first &&
+    val needsAttention=configured && status.needsHelp && !first &&
         (status.access==Access.GRANTED || n.options.store.contains("since"))
     val period=n.periodLabel()
     val large=LocalDensity.current.fontScale>1.55f
@@ -75,15 +75,19 @@ import kotlin.math.abs
                         Glyph(R.drawable.g_x,16,ink.primary)
                     }
                 }
-                if (pending > 0 || disconnected) item("review") {
+                if (pending > 0 || needsAttention) item("review") {
                     // A pending receipt must never hide loss of notification access.
                     Column(Modifier.padding(horizontal = margin).padding(top = 10.dp)
-                        .fillMaxWidth().glass(16, if (pending > 0 && !disconnected) ink.butter else ink.soft)) {
-                        if (disconnected) {
+                        .fillMaxWidth().glass(16, if (pending > 0 && !needsAttention) ink.butter else ink.soft)) {
+                        if (needsAttention) {
                             val text = when (status.link) {
                                 Link.NO_ACCESS -> "自动记账权限已关闭"
                                 Link.STALLED -> "已授权，连接暂未恢复"
-                                Link.ONLINE -> "自动记账自检未收到通知"
+                                Link.ONLINE -> when {
+                                    status.unverified -> "自动记账自检未收到通知"
+                                    status.backgroundRestricted -> "自动记账后台运行受限"
+                                    else -> "自动记账后台检查受限"
+                                }
                                 else -> "请检查自动记账"
                             }
                             AttentionRow(R.drawable.g_bell_ring, text, "检查", ink.primary) { n.push(Page.AUTO) }
@@ -100,7 +104,7 @@ import kotlin.math.abs
                     MonthStrip(n.month,budget,totals.expense,overview.recordedDays,Modifier.padding(horizontal=margin).padding(top=12.dp))
                 }
                 if(current.isEmpty())item("empty") {
-                    StartHere(first,live,period,Modifier.padding(horizontal=margin).padding(top=20.dp))
+                    StartHere(first,configured,status,period,Modifier.padding(horizontal=margin).padding(top=20.dp))
                 } else {
                     item("ledger") {
                         Row(Modifier.padding(horizontal=margin).padding(top=14.dp)
@@ -207,10 +211,10 @@ import kotlin.math.abs
     }
 }
 
-@Composable private fun StartHere(first:Boolean,live:Boolean,period:String,modifier:Modifier) {
+@Composable private fun StartHere(first:Boolean,configured:Boolean,connection:LinkState,period:String,modifier:Modifier) {
     val n=nav
-    val connection by n.app.listener.state.collectAsStateWithLifecycle()
-    val connecting=n.options.capture && connection.busy
+    val live=configured && connection.ready
+    val connecting=configured && connection.busy
     if (!first) {
         Column(modifier.fillMaxWidth().glass(22).padding(23.dp),horizontalAlignment=Alignment.CenterHorizontally) {
             BadgeIcon(R.drawable.g_book_open,size=44)
@@ -236,12 +240,14 @@ import kotlin.math.abs
             if(!live) {
                 ActionRow(R.drawable.g_bell_ring,when {
                     connecting->"正在连接自动记账"
-                    connection.unverified || connection.link==Link.STALLED->"检查自动记账"
+                    configured && (connection.unverified || connection.limited || connection.link==Link.STALLED)->"检查自动记账"
                     else->"设置自动记账"
                 },when {
                     connecting->"查看连接进度"
+                    !configured->"从支付和银行通知中识别收支"
                     connection.unverified->"暂未收到自检通知"
                     connection.link==Link.STALLED->"已获授权，连接需要修复"
+                    connection.active && connection.limited->if(connection.backgroundRestricted)"已连接，后台运行受限" else "已连接，后台检查受限"
                     else->"从支付和银行通知中识别收支"
                 }) { n.push(Page.AUTO) }
                 Hairline(60)

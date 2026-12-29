@@ -8,6 +8,7 @@ import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -33,6 +34,12 @@ class PaymentListener: NotificationListenerService() {
     override fun onListenerDisconnected() {
         app.listener.disconnected(token)
         super.onListenerDisconnected()
+    }
+    override fun onUnbind(intent:Intent?):Boolean {
+        // Some framework versions notify us of unbinding before destruction.
+        // All three callbacks refer to the same owner; only the first can act.
+        app.listener.disconnected(token)
+        return super.onUnbind(intent)
     }
     override fun onDestroy() {
         app.listener.disconnected(token)
@@ -178,9 +185,12 @@ object Evening {
 class EveningReceiver: BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app=context.applicationContext as LedgerApp
-        if(intent.action==Intent.ACTION_MY_PACKAGE_REPLACED || intent.action==Intent.ACTION_BOOT_COMPLETED ||
-            (intent.action==Evening.ACTION && app.settings.capture && !app.listener.state.value.active)) {
-            app.listener.refresh()
+        // Reuse existing boot, clock-change and summary wakeups. No new alarms.
+        val checks=when(intent.action) {
+            Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_DATE_CHANGED, Evening.ACTION ->
+                app.listener.refresh(opportunity=true,verifyChecks=true)
+            else -> null
         }
         val work=goAsync()
         app.repository.scope.launch {
@@ -192,7 +202,10 @@ class EveningReceiver: BroadcastReceiver() {
             } catch (_: Exception) {
                 app.settings.mark("晚报暂不可用，请打开应用检查")
             } finally {
-                try { runCatching { Evening.schedule(app) } } finally { work.finish() }
+                try {
+                    runCatching { Evening.schedule(app) }
+                    if(checks!=null)withTimeoutOrNull(2_000L) { checks.join() }
+                } finally { work.finish() }
             }
         }
     }

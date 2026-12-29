@@ -111,6 +111,7 @@ class MainActivity : FragmentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        app.repository.start()
         app.settings.store.registerOnSharedPreferenceChangeListener(prefListener)
         locked=app.settings.lock
         secure(locked)
@@ -198,6 +199,7 @@ class MainActivity : FragmentActivity() {
         super.onPause()
     }
     override fun onStop() {
+        if(!isChangingConfigurations)releaseGalleryCache()
         if (app.settings.lock && !isChangingConfigurations) {
             locked=true
             picker=null
