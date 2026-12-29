@@ -7,7 +7,7 @@
 | 资源 | 使用方式 | 许可及版权声明 |
 | --- | --- | --- |
 | [Inter](https://github.com/rsms/inter) | 字体 | [SIL OFL 1.1](app/src/main/assets/INTER-LICENSE.txt) |
-| [Noto Sans CJK SC、Noto Serif CJK SC](https://github.com/notofonts/noto-cjk) | 中文字体子集，调整 PDF 字符映射 | [SIL OFL 1.1](app/src/main/assets/NOTO-LICENSE.txt) |
+| [Noto Sans CJK SC、Noto Serif CJK SC](https://github.com/notofonts/noto-cjk) | 中文字体子集，去除部首别名，黑体轮廓转为 TrueType 以匹配 Android 的 PDF 字体类型 | [SIL OFL 1.1](app/src/main/assets/NOTO-LICENSE.txt) |
 | [Lucide](https://github.com/lucide-icons/lucide) 0.562.0、[Feather](https://github.com/feathericons/feather) | 将选用的图标转为 Android 矢量资源，文件名以 `g_` 开头 | [ISC 及 MIT](app/src/main/assets/LUCIDE-LICENSE.txt) |
 
 这三个许可文件随 APK 提供，可在「我的 → 使用说明与隐私」查看。

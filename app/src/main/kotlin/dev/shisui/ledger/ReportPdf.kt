@@ -14,7 +14,8 @@ import kotlin.math.min
 /** The report is drawn locally. No HTML, network assets, hidden transaction notes or tracking metadata. */
 class ReportPdf(private val context: Context, private val report: MoneyReport) {
     // With some system CJK fonts, Android's PDF writer maps common ideographs to
-    // their visually identical radical code points. Use separate, unaliased cmaps.
+    // their visually identical radical code points. Use unaliased cmaps and genuine
+    // TrueType outlines to match the PDF writer’s FontFile2 declaration.
     private val regular by lazy { context.resources.getFont(R.font.noto_ui_regular) }
     private val strong by lazy { context.resources.getFont(R.font.noto_ui_bold) }
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -180,6 +181,7 @@ class ReportPdf(private val context: Context, private val report: MoneyReport) {
         text("第 ${index+1} 至 ${index+rows.size} 笔，共 ${report.rows.size} 笔。此表不包含备注。",36f,774f,9f,muted)
     }
     fun write(output: OutputStream, includeRows: Boolean) {
+        count=0
         val extra=report.appendices(includeRows)
         val lines=if(includeRows)report.rows.chunked(21) else emptyList()
         val pages=1+extra.size+lines.size

@@ -49,6 +49,8 @@ class LedgerBench : Instrumentation() {
                 line("Android receipt corpus passed ($cases samples)")
                 verifyBankNotifications(isolated)
                 line("Android bank fixtures passed, including encrypted reopen")
+                verifyReportExport(ctx, root)
+                line("Android PDF summary and detail render, pagination and repeat export passed")
                 measure(Vault(ctx))
             } finally {
                 root.deleteRecursively()
