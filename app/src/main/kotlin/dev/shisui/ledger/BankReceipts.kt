@@ -44,6 +44,24 @@ internal object BankReceipts {
     )
     private val uncertainRail = Regex("""申请|预估|预计|预订|即将|提交|审核|等待|正在|未|待|活动|优惠|尝试|进度|办理|请求|可以|可获|可退|拟|将于|示例|测试""")
     private val gaps = Regex("""(?<!\d)\s+|\s+(?!\d)""")
+    private val displaySpaces=Regex("""(?<![\d.,]) | (?![\d.,])""")
+    private val billLink=Regex("""[,。;! ]+(?:点击|点此)查看账单(?:详情)?[。.!]?$""")
+
+    // Compact and expanded fields can be different renderings of one posting.
+    // Compare the ENTIRE text. Never splice digits or discard a warning, a
+    // second movement or additional information from either representation.
+    fun samePosting(a:String,b:String):String? {
+        if(a.isBlank() || b.isBlank() || maxOf(a.length,b.length)>360 || a==b)return null
+        val body=displaySpaces.replace(a.normalized(),"")
+        return body.takeIf { it==displaySpaces.replace(b.normalized(),"") && posting(it)!=null }
+    }
+
+    fun withoutBillLink(body:String):String {
+        if("查看账单" !in body)return body
+        val tail=billLink.find(body) ?: return body
+        val core=body.take(tail.range.first)
+        return if(posting(core)!=null)core else body
+    }
 
     // "预计一个工作日内到账" is a forecast even though it contains 到账.
     private val notFinal = Regex(

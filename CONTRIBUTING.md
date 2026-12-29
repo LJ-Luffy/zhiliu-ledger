@@ -29,13 +29,20 @@ Windows 下使用 `gradlew.bat`。开发版包名为 `dev.shisui.ledger.debug`�
 adb shell am instrument -w -e count 10000 dev.shisui.ledger.debug.test/dev.shisui.ledger.LedgerBench
 ```
 
+如需验证真实的断开和重连回调，另用隔离的模拟器，允许开发包使用通知，保留至少一个来源并关闭「重连时自动补记」。以下测试会短暂断开开发包自己的通知服务，等待系统重新接通，核对新连接和时间记录。不会变更系统授权。
+
+```sh
+adb shell am instrument -w -r -e checkConnection rebind dev.shisui.ledger.debug.test/dev.shisui.ledger.LedgerBench
+```
+
 ## 代码入口
 
 业务与界面位于 [app/src/main/kotlin/dev/shisui/ledger](app/src/main/kotlin/dev/shisui/ledger)，[单元测试](app/src/test/kotlin/dev/shisui/ledger)与[设备测试](app/src/androidTest/kotlin/dev/shisui/ledger/LedgerBench.kt)分别维护。
 
 | 工作内容 | 入口 |
 | --- | --- |
-| 监听、授权、重连 | `AndroidServices.kt`、`AndroidReceipt.kt`、`ListenerMonitor.kt`、`ConnectionPlan.kt`、`DeliveryLog.kt` |
+| 监听、授权、重连 | `AndroidServices.kt`、`AndroidReceipt.kt`、`ListenerMonitor.kt`、`ConnectionPlan.kt`、`ConnectionCheckJob.kt`、`ConnectionHelp.kt` |
+| 处理记录与银行通知补记 | `DeliveryLog.kt`、`BankCheck.kt`、`BankCheckPage.kt`、`Repository.kt` |
 | 新增来源、解析、合并相关通知 | `Sources.kt`、`NotificationFields.kt`、`BankReceipts.kt`、`ReceiptAmounts.kt`、`ReceiptTemplates.kt`、`PaymentParser.kt`、`Reconcile.kt` |
 | 持久化、备份与换机 | `Repository.kt`、`Vault.kt`、`Archive.kt`、`Transfer.kt` |
 | 统计、时段与 PDF | `Periods.kt`、`Statistics.kt`、`ReportPdf.kt` |

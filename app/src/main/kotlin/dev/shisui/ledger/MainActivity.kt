@@ -41,6 +41,8 @@ import javax.crypto.AEADBadTagException
 class MainActivity : FragmentActivity() {
     val app get()=application as LedgerApp
     var tick by mutableIntStateOf(0)
+    var resumedAt by mutableIntStateOf(0)
+        private set
     private var locked by mutableStateOf(false)
     private var requesting=false
     var picker by mutableStateOf<PickerRequest?>(null)
@@ -182,6 +184,7 @@ class MainActivity : FragmentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        resumedAt++
         tick++
         app.listener.foreground()
         val application=app
@@ -212,7 +215,7 @@ class MainActivity : FragmentActivity() {
 }
 
 val LocalTick=compositionLocalOf { 0 }
-enum class Page { THEMES, HOME, STATS, ACCOUNTS, ACCOUNT, CALENDAR, BILLS, SETTINGS, AUTO, SOURCES, EVENING, TRANSFER, SEARCH, PENDING, TRASH, DETAIL, EDIT, BUDGET, RULES, GUIDE, SIMULATE, CATEGORY }
+enum class Page { THEMES, HOME, STATS, ACCOUNTS, ACCOUNT, CALENDAR, BILLS, SETTINGS, AUTO, BANK_CHECK, SOURCES, EVENING, TRANSFER, SEARCH, PENDING, TRASH, DETAIL, EDIT, BUDGET, RULES, GUIDE, SIMULATE, CATEGORY }
 val tabs = listOf(Page.HOME,Page.STATS,Page.CALENDAR,Page.SETTINGS)
 @Composable fun rememberNavigator(activity: MainActivity): Navigator {
     val scope=rememberCoroutineScope()
@@ -378,6 +381,7 @@ class Navigator(val host: MainActivity,private val scope: CoroutineScope) {
                         Page.BILLS -> BillPage()
                         Page.SETTINGS -> SettingsPage()
                         Page.AUTO -> AutoPage()
+                        Page.BANK_CHECK -> BankCheckPage()
                         Page.SOURCES -> SourcesPage()
                         Page.EVENING -> EveningPage()
                         Page.TRANSFER -> TransferPage()

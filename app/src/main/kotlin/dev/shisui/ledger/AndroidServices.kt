@@ -28,8 +28,7 @@ class PaymentListener: NotificationListenerService() {
     }
     override fun onListenerConnected() {
         super.onListenerConnected()
-        app.listener.connected(token)
-        // Never request the active notifications list or any history.
+        app.listener.connected(token,this)
     }
     override fun onListenerDisconnected() {
         app.listener.disconnected(token)
@@ -38,6 +37,39 @@ class PaymentListener: NotificationListenerService() {
     override fun onDestroy() {
         app.listener.disconnected(token)
         super.onDestroy()
+    }
+
+    // Only a user-requested preview/confirmation or an explicitly enabled
+    // reconnect check can reach this method. Android returns the current
+    // shade, not history. Filter packages and time before looking at extras.
+    internal fun currentBankNotices(at:Long,autoSince:Long?,skipped:(BankFinding)->Unit):List<Notice> {
+        val opts=app.settings
+        val selected=opts.selected
+        if(selected.none { it==SMS_ID || bySourceId[it]?.isBank==true })return emptyList()
+        val sms=if(SMS_ID in opts.selected)runCatching { Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull() else null
+        val current=activeNotifications ?: throw DataWarning("系统暂时无法读取通知栏，请稍后重试")
+        return current.mapNotNull { item->
+            val id=sourceId(item.packageName,sms)
+            val src=bySourceId[id] ?: return@mapNotNull null
+            if((!src.isBank && id!=SMS_ID) || id !in selected || src.name!=opts.sourceName(id))return@mapNotNull null
+            val start=bankStart(opts.activeSince(id,src.name),at,autoSince)
+            if(item.postTime !in start..at)return@mapNotNull null
+            fun explain(status:DeliveryStatus) {
+                // Without a verified sender we cannot say a text is from a bank.
+                if(autoSince==null && src.isBank)
+                    skipped(BankFinding(Delivery(id,src.name,item.postTime,status),src.name))
+            }
+            // Never guess a current transaction from a summary, an ongoing
+            // notification, or an earlier message in an inbox.
+            val n=runCatching {
+                item.notification.toReceipt(src.name,id,item.postTime,item.key,start,opts.limitedSms,
+                    opts.store.getLong("expandedSmsSince",0L),::explain)
+            }.getOrElse {
+                explain(DeliveryStatus.UNREADABLE)
+                null
+            } ?: return@mapNotNull null
+            n.takeIf { it.issued in start..at && it.bankForCheck()!=null }
+        }.sortedBy { it.posted }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -146,7 +178,8 @@ object Evening {
 class EveningReceiver: BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app=context.applicationContext as LedgerApp
-        if(intent.action==Intent.ACTION_MY_PACKAGE_REPLACED || intent.action==Intent.ACTION_BOOT_COMPLETED) {
+        if(intent.action==Intent.ACTION_MY_PACKAGE_REPLACED || intent.action==Intent.ACTION_BOOT_COMPLETED ||
+            (intent.action==Evening.ACTION && app.settings.capture && !app.listener.state.value.active)) {
             app.listener.refresh()
         }
         val work=goAsync()

@@ -13,6 +13,7 @@ private fun Entry.sameIdentity(other: Entry) = id == other.id ||
     (trade.isNotEmpty() && trade == other.trade && kind == other.kind && amount == other.amount)
 private const val NEAR_NOTICE="与另一条收支相近，可能是同一笔"
 private val Entry.bank get()=bankName(source) ?: bankName(via)
+private val Entry.customReceipt get()=automatic && source!=MANUAL && source !in bySourceName
 private val Entry.cardFeed get()=source==UNION && rail==CARD_RAIL
 private val Entry.wallet get()=if(cardFeed)null else source.takeIf { it in walletSources }
     ?: via.takeIf { it in walletSources } ?: rail.takeIf { it in walletSources }
@@ -27,6 +28,12 @@ private fun Entry.isCounterpart(other: Entry): Boolean {
     if(wallet!=null && other.wallet!=null && wallet!=other.wallet && !sameTransitProvider)return false
     if (!sharedOrder(other) && who.isNotEmpty() && other.who.isNotEmpty() && who != other.who &&
         !who.contains(other.who) && !other.who.contains(who) && who !in walletSources && other.who !in walletSources) return false
+    // A user-added app can mirror a debit or refund on a bank or wallet.
+    // The nearby amount is enough for review, never for an automatic merge.
+    if(customReceipt || other.customReceipt) {
+        val partner=if(customReceipt)other else this
+        return partner.automatic && (partner.source in bankSources || partner.source in walletSources)
+    }
     if (source in orderSources || other.source in orderSources) {
         val partner=if(source in orderSources)other.source else source
         return partner in walletSources || partner in bankSources
@@ -44,10 +51,13 @@ private fun Entry.isCounterpart(other: Entry): Boolean {
         (source in bankSources && other.source in bankSources &&
             (source == SMS || other.source == SMS || bank==other.bank))
 }
-private fun Entry.corroborates(other:Entry) =
-    sharedOrder(other) || via==other.source || other.via==source ||
+private fun Entry.corroborates(other:Entry):Boolean {
+    if(sharedOrder(other))return true
+    if(customReceipt || other.customReceipt)return false
+    return via==other.source || other.via==source ||
         rail==other.source || other.rail==source || (bank!=null && bank==other.bank) ||
         (who.isNotBlank() && who==other.who)
+}
 
 private fun Ledger.matches(entry:Entry):List<Entry> {
     val candidates=posted.filter { root->

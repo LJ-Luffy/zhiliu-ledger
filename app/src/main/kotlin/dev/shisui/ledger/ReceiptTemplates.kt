@@ -109,6 +109,29 @@ internal object ReceiptTemplates {
     private val creditRefund=Regex("""^您有一笔\s*$price\s*的退款\(尾号\d{4}\)[。!]?$""")
     private val reward=Regex("""^您${price}现金奖励笔笔返${price}已成功返现至您的信用卡账户中[。!]?$""")
 
+    // Additional formats for a user-selected custom sender. Both the title
+    // and the entire untrimmed transaction clause must agree. Do not search
+    // arbitrary chat, order, promotion or partial receipt text for a fragment.
+    private val movementHeading=Regex("""(?:交易|动账|收支|资金变动|账户变动)(?:提醒|通知)""")
+    private val customPaid=Regex(
+        """(?:您|你)?(?:已经|已)向\s*(?![你您])([\p{L}][\p{L}\d·()&\- ]{0,27}?)\s*(?:支付|付款)\s*$price[。!]?""")
+    private val unsafeParty=Regex("""支付|付款|转账|收款|退款|扣款|到账|待付|代金券|优惠券|抵用券|\d元""")
+    private val customRefund=Regex("""(?:本次)?退款(?:金额)?[: ]*\s*$price\s*,?\s*已(?:成功)?到账[。!]?""")
+    private val customTransfer=Regex(
+        """(?:你|您)?(?:已)?收到(?:一笔)?转账[: ]*\s*$price\s*,?\s*已(?:成功)?到账[。!]?""")
+    fun customKind(title:String,body:String):Kind? {
+        val general=movementHeading.matches(title)
+        if(general || title in listOf("付款提醒","支付提醒","付款通知","支付通知","消费提醒","消费通知")) {
+            val party=customPaid.matchEntire(body)?.groupValues?.get(1)
+            if(party!=null && !unsafeParty.containsMatchIn(party))return Kind.OUT
+        }
+        if((general || title=="退款通知" || title=="退款提醒") && customRefund.matches(body))
+            return Kind.REFUND
+        if((general || title in listOf("收款提醒","转账提醒","收款通知","转账通知")) && customTransfer.matches(body))
+            return Kind.IN
+        return null
+    }
+
     fun kind(app:String?,title:String,body:String):Kind? = when(app) {
         WECHAT -> when {
             wxIncome.matches(body) && ("收款" in body || "收款" in title) -> Kind.IN

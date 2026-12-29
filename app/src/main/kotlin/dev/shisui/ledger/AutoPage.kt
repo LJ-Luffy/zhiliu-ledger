@@ -1,6 +1,7 @@
 package dev.shisui.ledger
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
@@ -27,8 +28,15 @@ internal fun Navigator.applicationSettings() {
 
 @Composable private fun StatusPanel(status:LinkState,enabled:Boolean,hasSources:Boolean,latest:Delivery?) {
     val n=nav
-    val ready=enabled && hasSources && status.active && !status.unverified
-    val blocked=status.link==Link.STALLED || status.link==Link.UNSUPPORTED || status.unverified
+    val restricted=remember(n.host.resumedAt) {
+        Build.VERSION.SDK_INT>=28 && runCatching {
+            n.host.getSystemService(ActivityManager::class.java).isBackgroundRestricted
+        }.getOrDefault(false)
+    }
+    val warning=enabled && hasSources && status.access==Access.GRANTED &&
+        (restricted || status.checkUnavailable)
+    val ready=enabled && hasSources && status.active && !status.unverified && !warning
+    val blocked=status.link==Link.STALLED || status.link==Link.UNSUPPORTED || status.unverified || warning
     val title=when {
         !enabled -> "自动记账已暂停"
         status.link==Link.CHECKING -> "正在检查通知使用权"
@@ -40,6 +48,7 @@ internal fun Navigator.applicationSettings() {
         status.link==Link.STALLED -> "已授权，连接暂未恢复"
         status.unverified -> "已连接，未收到自检通知"
         !hasSources -> "选择通知来源"
+        warning -> if(restricted)"已连接，后台运行受限" else "已连接，后台检查受限"
         else -> "正在自动记账"
     }
     val description=when {
@@ -49,12 +58,13 @@ internal fun Navigator.applicationSettings() {
         status.link==Link.UNKNOWN -> "系统暂时没有返回权限状态。请检查「通知使用权」，再回到这里。"
         status.link==Link.NO_ACCESS -> "请在系统的「通知使用权」里选择知流记账。授权范围包括所有通知，知流只处理所选来源，不保存通知原文，不读历史账单。"
         status.busy -> "通知使用权已开启，正在等待系统接通。通常需要几秒，无需反复切换权限。"
-        status.link==Link.STALLED -> "系统尚未接通通知服务。请点下方重试，仍未恢复时展开「连接与漏记帮助」。断开期间需手动补记。"
+        status.link==Link.STALLED -> "系统尚未接通通知服务。请点下方重试，重连后可核对通知栏里仍在的银行提醒。"
         status.unverified -> if(Build.VERSION.SDK_INT>=31)
             "请检查通知使用权里的「静默通知」和应用筛选。若要识别聊天应用的支付提醒，请同时检查「对话」。调整后再点一次自检。"
             else "服务已连接，但测试通知没有返回。请检查系统的通知设置与后台限制，然后再次自检。"
-        !hasSources -> "通知服务已连接。选择常用的支付应用后即可自动记录收支。"
-        else -> "通知服务已连接。仅处理新收到的交易通知。"
+        !hasSources -> "选择常用的支付应用后，知流会尝试接通通知服务。"
+        warning -> "本次连接始于 "+status.connectedAt.displayDate()
+        else -> "本次连接始于 ${status.connectedAt.displayDate()}。可正常回到桌面或锁屏。"
     }
     BoxCard(color=when { ready->ink.soft; blocked && enabled->ink.butter; else->ink.paper }) {
         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -66,8 +76,18 @@ internal fun Navigator.applicationSettings() {
         }
         Gap(9)
         Txt(description,14,ink.text,lines=12)
+        if(warning) {
+            Gap(10)
+            Txt(if(restricted)"系统已限制知流在后台运行，锁屏后可能漏记。"
+                else "系统未接受后台检查，自动恢复连接可能延迟。",14,ink.gold,lines=4)
+            TextButton({ n.applicationSettings() }) { Txt("查看应用系统设置",14,ink.primary) }
+        }
         when {
             !enabled || status.busy || status.link==Link.UNSUPPORTED -> Unit
+            status.link==Link.IDLE -> {
+                Gap(14)
+                Primary("选择通知来源") { n.sourcesForTest() }
+            }
             status.link==Link.STALLED -> {
                 Gap(15)
                 Primary("重新连接",icon=R.drawable.g_refresh_cw){n.app.listener.refresh(manual=true)}
@@ -131,7 +151,7 @@ internal fun Navigator.applicationSettings() {
     val hint=when(state.probe) {
         Probe.IDLE -> "发送一条静默通知，收到后自动清除，不记账"
         Probe.WAITING -> "正在等待系统返回测试通知…"
-        Probe.PASSED -> "${state.checkedAt.hm()} 收到自检通知。其他应用能否送达，请看下方帮助"
+        Probe.PASSED -> "${state.checkedAt.hm()} 收到知流的测试通知，仅证明当时连接正常"
         Probe.TIMEOUT -> "发送一条新的静默通知，不会记账"
         Probe.ERROR -> "测试通知未能发出，点按重试"
         Probe.POST_BLOCKED -> "自检需允许发送通知。这不影响读取其他应用的通知"
@@ -154,10 +174,21 @@ internal fun Navigator.applicationSettings() {
     val n=nav
     val ledger=book
     var expanded by remember { mutableStateOf(false) }
-    Txt("本次连接 · 最近收到",15,ink.text,FontWeight.SemiBold)
+    val bank=n.options.lastBank()
+    if(bank!=null && items.take(3).none { it.id==bank.id && it.time==bank.time }) {
+        Txt("最近一次银行处理",15,ink.text,FontWeight.SemiBold)
+        Gap(7)
+        Txt(bank.time.displayDate()+"  ·  "+bank.source,12,ink.faint,lines=2)
+        Gap(3)
+        Txt(bank.status.label,14,if(bank.status.check)ink.gold else ink.text,lines=3)
+        Gap(12)
+        Hairline()
+        Gap(12)
+    }
+    Txt("本次连接 · 处理记录",15,ink.text,FontWeight.SemiBold)
     Gap(5)
     if(items.isEmpty()) {
-        Txt("还没收到所选来源的新通知",14,ink.primary,lines=3)
+        Txt("本次连接还没有可显示的处理记录",14,ink.primary,lines=3)
     } else {
         items.take(if(expanded)8 else 3).forEachIndexed { index,item->
             val entry=item.target(ledger)
@@ -190,7 +221,7 @@ internal fun Navigator.applicationSettings() {
         }
     }
     Gap(6)
-    Txt("最多列出 8 条处理结果，点有箭头的记录可查看账目。不保留通知原文，断开后清空。系统没送达的通知不会显示。",13,ink.faint,lines=6)
+    Txt("这里显示最多 8 条处理结果，不代表付款次数。普通微信和 QQ 消息不列入。重连后列表会清空，仅另留最近一次银行处理的来源、时间和状态，不存原文。",13,ink.faint,lines=9)
 }
 
 @Composable fun AutoPage() {
@@ -211,7 +242,7 @@ internal fun Navigator.applicationSettings() {
     val hint=when {
         !opts.capture || !status.active || recent.isEmpty() -> "检查授权、交易提醒和后台限制"
         recent.any { it.status.check } -> "有通知需要核对，点开查看处理结果"
-        else -> "查看本次连接收到的通知和处理结果"
+        else -> "查看银行和支付提醒的处理结果"
     }
     ScrollPage("自动记账") {
         StatusPanel(status,opts.capture,selected>0,latest)
@@ -234,6 +265,11 @@ internal fun Navigator.applicationSettings() {
         }
         Gap(14)
         BoxCard(padding=0) {
+            ActionRow(R.drawable.g_landmark,"核对银行通知",
+                if(opts.bankRecoverySince>0)"重连补记已开启，也可手动核对" else "通知栏还有银行提醒时，可预览并补记") {
+                n.push(Page.BANK_CHECK)
+            }
+            Hairline(16)
             ActionRow(R.drawable.g_test_tube_diagonal,"试一条通知","用示例或自填内容检查识别结果，不会入账") {
                 n.push(Page.SIMULATE)
             }
@@ -249,7 +285,8 @@ internal fun Navigator.applicationSettings() {
                             Hairline()
                             Gap(12)
                         }
-                        Txt("在支付应用中打开交易提醒，确认通知栏能看到收支方向和金额。系统可能隐藏敏感通知，即使通知栏可见，应用也可能收不到正文。",14,ink.faint,lines=10)
+                        BackgroundHelp(status)
+                        Txt("请在支付应用里开启交易提醒。若系统隐藏敏感信息，通知栏可见的金额也可能无法送达知流。",14,ink.faint,lines=9)
                         Gap(10)
                         if(Build.VERSION.SDK_INT>=31 && granted) {
                             Txt("某些系统可以按类型或应用过滤通知。请在通知使用权中检查「对话」「通知」「静默通知」，以及是否排除了支付应用。",14,ink.faint,lines=10)
@@ -259,7 +296,7 @@ internal fun Navigator.applicationSettings() {
                             Txt("如果系统提示设置受限，请先核实安装包和开发者的可信度。在应用系统设置的更多菜单中，可查看系统提供的受限设置选项。",14,ink.faint,lines=10)
                             Gap(10)
                         }
-                        Txt("锁屏后漏记，可在系统设置中检查知流记账的后台活动、自启动和电池限制。菜单名称因系统而异。",14,ink.faint,lines=10)
+                        Txt("锁屏后漏记，可在系统设置中允许知流后台活动和自启动。若点过「强行停止」，请再打开一次知流。",14,ink.faint,lines=10)
                         Gap(10)
                         Txt("已授权仍未接通时先试重新连接。若系统持续不响应，可在通知使用权中关闭再开启知流记账。请勿卸载或清除数据。",14,ink.faint,lines=12)
                     }

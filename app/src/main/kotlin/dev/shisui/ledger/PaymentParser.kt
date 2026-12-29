@@ -24,7 +24,7 @@ internal fun Notice.bankScope(via:String,statement:String=body.normalized()):Str
 private fun String.has(vararg parts: String) = parts.any {
     contains(it,ignoreCase=it.isNotEmpty() && it[0].code<128)
 }
-private val invisible=Regex("[\\u200B-\\u200F\\uFEFF]")
+private val invisible=Regex("[\\u200B-\\u200F\\uFEFF\\u2060\\u00AD]")
 private val spaces=Regex("\\s+")
 internal fun String.normalized() = Normalizer.normalize(take(2400), Normalizer.Form.NFKC)
     .replace(invisible,"").replace(spaces," ").replace('−','-').trim()
@@ -161,18 +161,25 @@ object PaymentParser {
         return "其他"
     }
 
+    // The notification listener also receives ordinary message updates.
+    // Use the same sender gate for both parsing and status reporting.
+    internal fun eligibleSender(source:String,title:String,body:String) = when(source) {
+        WECHAT -> wechatTitle.containsMatchIn(title) ||
+            (title in listOf("微信","服务通知","") && wechatTitle.containsMatchIn(body))
+        QQ_PAY -> qqTitle.containsMatchIn(title) ||
+            (title in listOf("QQ","") && qqTitle.containsMatchIn(body))
+        else -> true
+    }
+
     fun parse(n: Notice, profile: Profile = Profile()): Entry? {
         if(n.hidden || n.ambiguous || n.title.length>160 || n.body.length>2400) return null
         val policy=bySourceId[n.origin]
         val bank=policy?.isBank==true || n.source==SMS
         val title = n.title.normalized()
-        val body = n.body.normalized().let { if(bank) BankReceipts.joinWrappedWords(it) else it }
+        val body = n.body.normalized().let { if(bank) BankReceipts.withoutBillLink(BankReceipts.joinWrappedWords(it)) else it }
         val raw = "$title $body".trim()
         if (raw.isBlank() || n.posted <= 0) return null
-        if (n.source == WECHAT && !wechatTitle.containsMatchIn(title) &&
-            !(title in listOf("微信","服务通知","") && wechatTitle.containsMatchIn(body))) return null
-        if(n.source==QQ_PAY && !qqTitle.containsMatchIn(title) &&
-            !(title in listOf("QQ","") && qqTitle.containsMatchIn(body)))return null
+        if(!eligibleSender(n.source,title,body))return null
         val smsBank=if(n.source==SMS)Institutions.smsBank(title,body) ?: return null else null
         if(n.limitSms && n.source==SMS && smsBank!=CMB && smsBank!=BOCOM)return null
         if(raw.has("动态密码","短信码","授权口令","支付口令","短信口令","确认码","安全口令","验证码","动态码",
@@ -185,8 +192,12 @@ object PaymentParser {
         val focused=ReceiptTemplates.focused(policy?.name,bank,title,main)
         val content=if(focused==null)raw else "$title $focused".trim()
         val detail=focused ?: main.ifBlank { title }
-        val shape=ReceiptTemplates.kind(policy?.name,title,detail)
-            ?: if(bank) BankReceipts.statementKind(detail) else null
+        val shape=ReceiptTemplates.kind(policy?.name,title,detail) ?: when {
+            bank -> BankReceipts.statementKind(detail)
+            policy==null && n.origin.isNotBlank() && n.source !in bySourceName ->
+                ReceiptTemplates.customKind(title,body)
+            else -> null
+        }
         // Keep names for categorisation and the receipt, never for inferring direction.
         // For example, a shop may have 收入, 工资 or 付款 in its trading name.
         val shop=ReceiptTemplates.shop(policy?.name,bank,detail)

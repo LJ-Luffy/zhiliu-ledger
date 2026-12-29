@@ -51,7 +51,8 @@ internal data class NotificationFields(
         val currentLine=grouped.size>1 && compact.isNotEmpty() &&
             grouped.any { it.normalized()==compact.normalized() } &&
             grouped.all { BankReceipts.looksLikePosting(it.normalized()) }
-        val summary=message==null && (compact.isBlank() || previewCount.matches(compact)) &&
+        val bankLabel=financial && (compact in bankHeadings || compact==source)
+        val summary=message==null && (compact.isBlank() || bankLabel || previewCount.matches(compact)) &&
             (expanded.isBlank() || previewCount.matches(expanded.trim()))
         if((message==null && financial && !currentLine && grouped.count { BankReceipts.hasMovement(it) }>1) ||
                 (summary && lineCount>1)) {
@@ -62,13 +63,15 @@ internal data class NotificationFields(
             // Never fall back to an older text if the newest message is an attachment.
             message!=null -> message.text.takeIf { it.isNotBlank() } ?: return null
             currentLine -> compact
+            summary && bankLabel && lineCount==1 && BankReceipts.posting(lastLine.normalized())!=null -> lastLine
+            bankLabel && summary -> text
             summary && financial && lineCount==1 -> lastLine
             text.isBlank() && expanded.isBlank() -> lastLine.ifBlank { if(privateChannel)"" else fallback }
             expanded.isBlank() || text.contains(expanded) -> text
             text.isBlank() || expanded.contains(text) -> expanded
             // Expanded text can be only a merchant or balance. Preserve the short receipt
             // and let the parser reject conflicting prices and safety codes in either field.
-            else -> "$text $expanded"
+            else -> (if(financial)BankReceipts.samePosting(text,expanded) else null) ?: "$text $expanded"
         }
         if(financial && BankReceipts.multiplePostings(body.normalized()))
             return Notice(source,"","",postTime,"",eventTime,origin,ambiguous=true)
@@ -77,6 +80,7 @@ internal data class NotificationFields(
         return Notice(source,label,body,postTime,key,eventTime,origin,limited)
     }
     private companion object {
+        val bankHeadings=setOf("交易提醒","动账提醒","账户变动通知")
         // Exact system strings only. An arbitrary chat message is not a sensitive payment.
         private val hiddenMessages=setOf("已隐藏敏感通知内容","已隱藏敏感通知內容",
             "系統已隱藏含有私密資訊的通知內容","Sensitive notification content hidden",

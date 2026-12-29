@@ -51,6 +51,32 @@ class Options(context: Context) {
     var enabledSince: Long
         get()=store.getLong("since",0)
         set(v){ store.edit { putLong("since",v) } }
+    var bankRecoverySince:Long
+        get()=store.getLong("bankRecoverySince",0L)
+        set(value){store.edit { putLong("bankRecoverySince",value) }}
+
+    // One bank status survives a reconnect. Never persist a message, amount,
+    // SMS sender, receipt ID, notification key or any chat activity here.
+    internal fun noteBank(item:Delivery) {
+        val id=item.id
+        if(bySourceId[id]?.isBank!=true && (id!=SMS_ID || item.kind==null))return
+        if(item.status==DeliveryStatus.SUMMARY || !capture || id !in selected ||
+            item.time<activeSince(id,item.source) || item.time<store.getLong("bankAt",0))return
+        store.edit {
+            putString("bankId",id)
+            putLong("bankAt",item.time)
+            putString("bankStatus",item.status.name)
+        }
+    }
+    internal fun lastBank():Delivery? {
+        val id=store.getString("bankId",null) ?: return null
+        val source=bySourceId[id] ?: return null
+        val time=store.getLong("bankAt",0)
+        if(!capture || id !in selected || time<activeSince(id,source.name))return null
+        val code=store.getString("bankStatus",null)
+        val status=DeliveryStatus.entries.firstOrNull { it.name==code } ?: return null
+        return Delivery(id,source.name,time,status)
+    }
     val extra get()=store.all.filterKeys { it.startsWith("app:") }
         .map { it.key.substring(4) to it.value.toString() }.toMap()
     init {
@@ -205,6 +231,7 @@ class Repository(private val app: LedgerApp) {
                 val settings=app.settings
                 if (!settings.capture || n.origin !in settings.selected || settings.sourceName(n.origin)!=n.source ||
                     minOf(n.issued,n.posted)<settings.activeSince(n.origin,n.source)) return@launch
+                if(n.isOrdinaryMessage())return@launch
                 if(n.hidden || n.ambiguous) {
                     app.listener.noteArrival(n,session,n.reasonForNoCapture())
                     return@launch
@@ -222,6 +249,60 @@ class Repository(private val app: LedgerApp) {
                 app.listener.noteArrival(n,session,DeliveryStatus.FAILED)
                 app.settings.mark("未能保存，请检查账本和手机空间")
             }
+        }
+    }
+    internal fun onBankReconnect(session:Long,at:Long,since:Long) {
+        scope.launch {
+            try {
+                checkBank(session,at,since)
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) {
+                if(app.settings.bankRecoverySince==since && app.settings.capture &&
+                    app.listener.deliveries.session==session)app.settings.mark("银行通知补查未完成，请在自动记账中核对")
+            }
+        }
+    }
+
+    internal suspend fun reviewBanks(session:Long,chosen:BankFinding?=null):List<BankFinding> =
+        checkBank(session,now(),chosen=chosen)
+
+    // On confirmation, reread current notifications and re-run reconciliation
+    // against the live vault. A stale preview cannot resurrect a disappeared
+    // notification or overwrite a concurrent receipt, edit or import.
+    private suspend fun checkBank(session:Long,at:Long,autoSince:Long?=null,chosen:BankFinding?=null):List<BankFinding> {
+        val opts=app.settings
+        fun current():PaymentListener {
+            if(autoSince!=null && (autoSince==0L || opts.bankRecoverySince!=autoSince))
+                throw DataWarning("重连补记设置已更改")
+            return app.listener.bankReader(session)
+        }
+        val rows=mutableListOf<BankFinding>()
+        val notices=withContext(Dispatchers.IO) {
+            current().currentBankNotices(at,autoSince) { rows+=it }
+        }
+        return withContext(dispatcher) {
+            current()
+            var added=false
+            for(n in notices) {
+                if(n.origin !in opts.selected || n.source!=opts.sourceName(n.origin) ||
+                    minOf(n.issued,n.posted)<bankStart(opts.activeSince(n.origin,n.source),now(),autoSince))continue
+                val decision=book().inspectBank(n) ?: continue
+                val row=decision.finding
+                val captured=decision.capture
+                if(captured==null || !row.available || (autoSince==null && (added || chosen!=row))) {
+                    rows+=row
+                    continue
+                }
+                current()
+                commit(captured.ledger)
+                added=true
+                val done=captured.delivery(n).copy(status=DeliveryStatus.RECOVERED)
+                app.listener.deliveries.add(session,done)
+                opts.mark(n.source+" · "+done.status.label)
+                rows+=row.copy(delivery=done,fingerprint="")
+            }
+            if(chosen!=null && !added)throw DataWarning("通知或账本有变化，未补记。请重新核对")
+            rows.sortedByDescending { it.delivery.time }
         }
     }
     suspend fun listCopies()=withContext(dispatcher) { vault.snapshots() }

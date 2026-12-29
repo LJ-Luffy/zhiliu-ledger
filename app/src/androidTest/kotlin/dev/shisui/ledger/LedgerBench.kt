@@ -20,9 +20,11 @@ import kotlinx.coroutines.flow.first
  */
 class LedgerBench : Instrumentation() {
     private var count=10_000
+    private var rebind=false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         count=arguments?.getString("count")?.toIntOrNull()?.coerceIn(100,30_000) ?: count
+        rebind=arguments?.getString("checkConnection")=="rebind"
         start()
     }
     private fun line(s:String)=sendStatus(0, Bundle().apply { putString("stream","$s\n") })
@@ -30,6 +32,10 @@ class LedgerBench : Instrumentation() {
         val result=runCatching {
             val app=targetContext.applicationContext as LedgerApp
             check(app.packageName=="dev.shisui.ledger.debug")
+            if(rebind) {
+                verifyRebind(app)
+                return@runCatching
+            }
             // Wait until the debug app has initialized its Keystore if this is first launch.
             runBlocking { withTimeout(20_000L) { app.repository.state.first { it !is VaultState.Loading } } }
             val root=File(app.cacheDir, "synthetic-"+UUID.randomUUID())
@@ -49,8 +55,32 @@ class LedgerBench : Instrumentation() {
             }
         }
         finish(if(result.isSuccess)Activity.RESULT_OK else Activity.RESULT_CANCELED,Bundle().apply {
-            putString("stream",result.exceptionOrNull()?.stackTraceToString() ?: "verified $count rows\n")
+            putString("stream",result.exceptionOrNull()?.stackTraceToString() ?:
+                if(rebind)"verified listener rebind\n" else "verified $count rows\n")
         })
+    }
+
+    // Opt-in, debug-only integration test. Do not modify grants, trigger a
+    // payment, read other notifications or change the user's capture settings.
+    private fun verifyRebind(app:LedgerApp) {
+        check(app.settings.capture && app.settings.hasSources)
+        check(app.settings.bankRecoverySince==0L) { "Use an isolated debug install with bank recovery off." }
+        val connection=app.listener
+        runOnMainSync { connection.refresh() }
+        val before=runBlocking { withTimeout(25_000L) { connection.state.first { it.active } } }
+        val session=connection.deliveries.session
+        val started=elapsedRealtimeNanos()
+        runOnMainSync { connection.bankReader(session).requestUnbind() }
+        runBlocking {
+            withTimeout(25_000L) { connection.state.first {
+                it.active && it.connectedAt>=before.connectedAt && connection.deliveries.session!=session
+            } }
+        }
+        val elapsed=(elapsedRealtimeNanos()-started)/1_000_000
+        val lost=app.settings.store.getLong("listenerLost",0L)
+        val restored=app.settings.store.getLong("listenerRestored",0L)
+        check(lost>=before.connectedAt && restored>=lost)
+        line("Android confirmed new connection after requested unbind in "+elapsed+" ms")
     }
     private fun measure(vault:Vault) {
         val base=LocalDate.of(2026,11,30).stamp()

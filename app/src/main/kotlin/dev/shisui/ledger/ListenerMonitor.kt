@@ -5,7 +5,12 @@ import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.os.Build
@@ -15,8 +20,11 @@ import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 /** Single main-thread owner shared by all screens and Android callbacks, including cold service starts. */
@@ -27,11 +35,59 @@ internal class ListenerMonitor(private val app:LedgerApp) {
     private val plan=ConnectionPlan()
     private val mutable=MutableStateFlow(LinkState())
     val state=mutable.asStateFlow()
-    val deliveries=DeliveryLog()
+    val deliveries=DeliveryLog { d->runCatching { app.settings.noteBank(d) } }
+    @Volatile private var reader:PaymentListener?=null
+    internal fun bankReader(session:Long):PaymentListener {
+        val service=reader
+        if(service==null || !state.value.active || deliveries.session!=session || !app.settings.capture)
+            throw DataWarning("通知连接已变化，请连接后重新核对")
+        return service
+    }
     fun noteArrival(n:Notice,session:Long,status:DeliveryStatus) {
         if(mutable.value.active)deliveries.add(session,Delivery(n.origin,n.source,n.posted,status))
     }
     private val retry=Runnable { refresh() }
+    private val enabled get()=app.settings.capture && app.settings.hasSources
+    private var checkPolicyRequested:CheckPolicy?=null
+    private var waitingForUnlock=false
+    private val unlock=object:BroadcastReceiver() {
+        override fun onReceive(context:Context,intent:Intent) {
+            if(intent.action==Intent.ACTION_USER_PRESENT && waitingForUnlock)
+                refresh(manual=state.value.link==Link.STALLED)
+        }
+    }
+    private val changes=SharedPreferences.OnSharedPreferenceChangeListener { _,key->
+        if(key=="capture" || key=="selectedIds")refresh()
+    }
+    init { app.settings.store.registerOnSharedPreferenceChangeListener(changes) }
+
+    private fun updateChecks(access:Access,link:Link) {
+        val policy=checkPolicy(access,enabled,!unsupported)
+        // Only listen for unlocks while a granted service is missing. Never
+        // record unlocks, wake the device or install a manifest screen receiver.
+        val wait=policy==CheckPolicy.ENABLE && link!=Link.ONLINE
+        if(wait && !waitingForUnlock) {
+            waitingForUnlock=runCatching {
+                ContextCompat.registerReceiver(app,unlock,IntentFilter(Intent.ACTION_USER_PRESENT),
+                    ContextCompat.RECEIVER_NOT_EXPORTED)
+            }.isSuccess
+        } else if(!wait && waitingForUnlock) {
+            runCatching { app.unregisterReceiver(unlock) }
+            waitingForUnlock=false
+        }
+        if(policy==CheckPolicy.UNCHANGED || policy==checkPolicyRequested)return
+        checkPolicyRequested=policy
+        // Serialize changes so a quick pause/resume cannot race an old cancel.
+        app.repository.scope.launch {
+            val success=runCatching { syncConnectionCheck(app,policy) }.getOrDefault(false)
+            handler.post {
+                if(checkPolicyRequested==policy) {
+                    if(!success)checkPolicyRequested=null
+                    mutable.value=mutable.value.copy(checkUnavailable=!success && policy==CheckPolicy.ENABLE)
+                }
+            }
+        }
+    }
     private val observer=object : ContentObserver(handler) {
         override fun onChange(selfChange:Boolean) { refresh() }
     }
@@ -73,16 +129,21 @@ internal class ListenerMonitor(private val app:LedgerApp) {
             }.getOrDefault(false))
     }
 
-    fun refresh(manual:Boolean=false) {
+    fun refresh(manual:Boolean=false, lost:Boolean=false) {
         handler.removeCallbacks(retry)
         val access=access()
         if(access==Access.DENIED && app.settings.enabledSince!=0L)app.settings.enabledSince=0L
-        val step=plan.evaluate(SystemClock.uptimeMillis(),access,unsupported,manual)
+        if(lost && enabled && access==Access.GRANTED) {
+            app.settings.store.edit { putLong("listenerLost",now());remove("listenerRestored") }
+        }
+        val step=plan.evaluate(SystemClock.elapsedRealtime(),access,unsupported,manual,enabled)
         if(step.link!=Link.ONLINE) {
+            reader=null
             if(mutable.value.probe!=Probe.IDLE)finish(Probe.IDLE)
             deliveries.clear()
         }
         mutable.value=mutable.value.copy(link=step.link,access=access)
+        updateChecks(access,step.link)
         if(step.action==Recovery.REFRESH) announceService()
         if(step.action!=Recovery.NONE) runCatching { NotificationListenerService.requestRebind(component) }
         step.waitMs?.let { handler.postDelayed(retry,it) }
@@ -103,15 +164,30 @@ internal class ListenerMonitor(private val app:LedgerApp) {
         }
     }
 
-    fun connected(token:Any) {
+    fun connected(token:Any,service:PaymentListener) {
         handler.removeCallbacks(retry)
+        if(plan.owns(token) && reader===service) {
+            refresh()
+            return
+        }
         plan.connected(token)
         deliveries.clear()
-        if(app.settings.enabledSince==0L)app.settings.enabledSince=now()
-        mutable.value=LinkState(Link.ONLINE,Access.GRANTED)
+        val at=now()
+        val options=app.settings
+        val returning=options.enabledSince>0L
+        if(!returning)options.enabledSince=at
+        val lost=options.store.getLong("listenerLost",0L)
+        if(enabled && lost in options.enabledSince..at && !options.store.contains("listenerRestored"))
+            options.store.edit { putLong("listenerRestored",at) }
+        reader=service
+        mutable.value=LinkState(Link.ONLINE,Access.GRANTED,connectedAt=at,
+            checkUnavailable=mutable.value.checkUnavailable)
+        updateChecks(Access.GRANTED,Link.ONLINE)
+        if(returning && options.capture && options.bankRecoverySince>0L)
+            app.repository.onBankReconnect(deliveries.session,at,options.bankRecoverySince)
     }
     fun disconnected(token:Any) {
-        if(plan.disconnected(token)) refresh()
+        if(plan.disconnected(token)) refresh(lost=true)
     }
     fun owns(token:Any)=plan.owns(token)
 
