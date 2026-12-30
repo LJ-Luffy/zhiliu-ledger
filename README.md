@@ -2,7 +2,7 @@
 
 一款为 Android 设计的本地人民币账本。收到支付通知时帮你记一笔，晚上再一起核对。**无需注册，没有联网权限，账本保存在手机上。**
 
-[下载 Android 安装包 1.3.1](https://github.com/LJ-Luffy/zhiliu-ledger/releases/download/v1.3.1/zhiliu-ledger-1.3.1.apk)　·　[更新内容与校验值](https://github.com/LJ-Luffy/zhiliu-ledger/releases/tag/v1.3.1)　·　[使用指南](docs/使用指南.md)　·　[通知来源](docs/1.2/通知来源.md)　·　[参与开发](CONTRIBUTING.md)
+[下载 Android 安装包 1.3.2](https://github.com/LJ-Luffy/zhiliu-ledger/releases/download/v1.3.2/zhiliu-ledger-1.3.2.apk)　·　[更新内容与校验值](https://github.com/LJ-Luffy/zhiliu-ledger/releases/tag/v1.3.2)　·　[使用指南](docs/使用指南.md)　·　[通知来源](docs/1.2/通知来源.md)　·　[参与开发](CONTRIBUTING.md)
 
 <p>
   <img src="docs/1.3/账本.png" width="24%" alt="账本与按天分组的流水">
@@ -13,7 +13,7 @@
 
 以上为 Android 模拟器截图，账目均为虚构。还可预览[外观主题](docs/1.3/账本主题.png)、[退款筛选](docs/1.3/退款.png)、[月预算](docs/1.3/预算.png)和[换机备份](docs/1.3/备份与换机.png)。
 
-**1.3.1 更新**　加强后台重连。发现连接断开后，除了立即请求重连，知流还会请安卓安排一次额外检查。仅检查连接时不再打开整本账。首页和「我的」也会提示系统已报告的后台限制。对短时间内内容一样、发送时间却改变的同一条通知，可疑更新先放入「待确认」。[查看测试范围](docs/验证与兼容.md)
+**1.3.2 更新**　修复部分银行的境内、境外消费退款漏记。即使正文省略交易时间、已到账字样或金额末尾的「元」，也能识别符合条件的人民币退款。退款冲减支出。更新前漏记的提醒若仍在通知栏，可先[核对银行通知](docs/使用指南.md#核对银行通知)。[查看测试范围](docs/验证与兼容.md)
 
 ## 日常操作
 
