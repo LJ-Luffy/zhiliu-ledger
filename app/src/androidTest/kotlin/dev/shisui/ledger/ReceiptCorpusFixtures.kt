@@ -42,7 +42,7 @@ internal fun verifyReceiptCorpus(app:Context,test:Context):Int {
             count++
         }
     }
-    check(count>=472)
+    check(count>=490)
     check(problems.isEmpty()) { "Receipt cases: "+problems.joinToString(",") }
     return count
 }

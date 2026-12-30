@@ -14,7 +14,7 @@
 
 ## 运行时组件与构建工具
 
-AndroidX（包括 Jetpack Compose）、Kotlin 标准库、kotlinx.coroutines、kotlinx.serialization、JetBrains Annotations、Guava ListenableFuture 和 JSpecify 采用 [Apache License 2.0](licenses/Apache-2.0.txt)。[1.3.1 依赖清单](licenses/runtime-1.3.1.txt)列出构建时解析的模块与版本。R8 会移除未使用的代码。
+AndroidX（包括 Jetpack Compose）、Kotlin 标准库、kotlinx.coroutines、kotlinx.serialization、JetBrains Annotations、Guava ListenableFuture 和 JSpecify 采用 [Apache License 2.0](licenses/Apache-2.0.txt)。[1.3.2 依赖清单](licenses/runtime-1.3.2.txt)列出构建时解析的模块与版本。R8 会移除未使用的代码。
 
 可运行 `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` 检查依赖树。版本声明见 [app/build.gradle](app/build.gradle) 和 [build.gradle](build.gradle)。
 

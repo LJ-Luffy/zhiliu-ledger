@@ -78,6 +78,7 @@ object PaymentParser {
     private val gotPacket=Regex("""(?:你|您)(?:已|成功)?(?:领(?:取)?(?:了)?|抢到|收到|收下|获得)[^,;。]{0,24}红包""")
     private val sentPacket=Regex("""(?:你|您)(?:已经|已|成功)?(?:(?:给|向)[^,;。:!？¥\d\s]{1,20}?)?发(?:出|送)?了?(?:一个|一份|一笔|个)?(?:普通|拼手气|微信|QQ|支付宝)?红包""")
     private val sentTransfer=Regex("""(?:你|您)(?:已经|已|成功)?(?:转给|转账给|转帐给|转款给|转了\s*(?:¥|人民币|[\d]))""")
+    private val statementTitle=Regex("""(?:信用卡|借记卡|账户|银行卡|境外|境内|跨境)?(?:交易|动账|账户变动|账户余额变动|资金变动|消费|消费退款|退款)(?:提醒|通知|提示)?""")
     private val bankReceipt=Regex("""(?:收款|收款金额|收钱|收款入账)\s*[:为]?\s*(?:人民币|RMB|CNY|¥)?\s*\d""")
     private val summary=Regex("""(?:今日|本日|昨日)第\d+笔收款|(?:本日|本周|本月|本年|本季度|今日|当日|昨日|上月|上周|全年|本年度)(?:已|共|累计|合计|共计|总计|总共|总|共收到|共完成)?(?:支出|支付|消费|收入|收款|花费|开销|已付)""")
     private val actions = Regex("""(?:支付成功|成功支付|已支付|已付款|扣款成功|已扣款|付款成功|交易成功|消费成功|已消费|收款成功|交易提醒|动账提醒|资金变动|账户变动|支付凭证|收款到账|成功到账|已入账|红包已领取|发出红包|发出微信红包|已转账|转账成功|退款成功|退款到账|已退还|红包已发送|支付了|付款了|成功付款|实付)""")
@@ -216,6 +217,18 @@ object PaymentParser {
         // Structured postings use the body, or a complete title-only receipt.
         // Do not join parts of independent transactions into one amount.
         val posting=if(bank)BankReceipts.posting(main.ifBlank { title }) else null
+        if(posting?.undated==true) {
+            if(posting.kind==Kind.OUT && "退款" in title)return null
+            val issuer=if(n.source==SMS) smsBank?.takeIf { n.origin==SMS_ID }
+                else policy?.takeIf { it.isBank && it.name==n.source }?.institution
+            if(issuer==null)return null
+            if(posting.institution!=null && posting.institution!=issuer)return null
+            // An undated statement is not enough to override a conflicting
+            // heading (e.g. refund request). SMS senders were checked above.
+            if(smsBank==null && main.isNotBlank() && title.isNotBlank() &&
+                title.split(' ').any { it!=policy?.name && Institutions.bankForLabel(it)!=issuer &&
+                    !statementTitle.matches(it) })return null
+        }
         val directRefund=shape==Kind.REFUND || posting?.kind==Kind.REFUND || refundConfirmed.containsMatchIn(s)
         if("冲正" in s && (!directRefund || ("已冲正" in s && "退款" in s)))return null
         if(!directRefund && s.has("对方未收款","未领取","领取你的红包","领取您的红包","领取你发","领取您发",
@@ -299,7 +312,7 @@ object PaymentParser {
         }
         if (kind == Kind.OUT && shape==null && !bankPayment && !directed && s.has("交易金额") && !s.has("付款","支付成功","成功支付","消费","扣款","支出","转账","转出","已支付","实付")) return null
         val value=ReceiptAmounts.amount(s,kind)
-        if(order && value==null)return null
+        if(value==null && (order || posting?.undated==true))return null
         if (value == null && !completed && !s.has("收入人民币","支出人民币","红包已发送","收款通知","已转出","付款凭证","收入通知","到账通知")) return null
         if (value == null && Regex("""(?:¥\s*0(?:\.0{1,2})?(?![\d.])|(?<![.\d])0(?:\.0{1,2})?元)""").containsMatchIn(s)) return null
         val conflictingDirection=kind!=Kind.REFUND && (

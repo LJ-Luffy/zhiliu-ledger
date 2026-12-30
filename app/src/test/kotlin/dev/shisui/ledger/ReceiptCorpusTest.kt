@@ -61,7 +61,7 @@ class ReceiptCorpusTest {
                 assertEquals(id,0,reopened.planMerge(book).added)
             }
         }
-        assertTrue("Corpus was truncated",seen.size>=472)
+        assertTrue("Corpus was truncated",seen.size>=490)
         if(errors.isNotEmpty()) fail(errors.joinToString("\n",prefix="Failures "+errors.size+"\n"))
     }
 }

@@ -7,7 +7,7 @@ package dev.shisui.ledger
  */
 internal object BankReceipts {
     private val brokenWords=Regex(
-        """快 *捷 *支 *付|支 *付 *退 *款|退 *款|财 *付 *通|拼 *多 *多|支 *付|退 *回|到 *账|入 *账|预 *计|验 *证 *码"""
+        """快 *捷 *支 *付|支 *付 *退 *款|退 *款|人 *民 *币|消 *费|尾 *号|财 *付 *通|拼 *多 *多|支 *付|退 *回|到 *账|入 *账|预 *计|验 *证 *码"""
     )
     fun joinWrappedWords(text:String) =
         if(' ' in text) brokenWords.replace(text) { it.value.replace(" ","") } else text
@@ -35,7 +35,18 @@ internal object BankReceipts {
     // stand-alone identifier and never stored as a suffix or a stable card hash.
     fun discriminator(body:String):String=lastDigits.find(body)?.groupValues?.get(1).orEmpty()
 
-    private val opening=Regex(datedAccount)
+    // Some banks omit both the transaction time and the word 成功. For this
+    // form require a card/account with a suffix, the entire transaction verb
+    // and one CNY price. Keep a bank label separate from the operation.
+    private const val bankLabel="""([一-龥]{2,14}?)"""
+    // Try the card name first: 银行卡 must not split into an issuer 银行 and 卡.
+    private const val shortAccount="""(?:您(?:的)?)?(?:$tail(?:的)?$bankLabel??$card|$card(?:\($tail\)|$tail))"""
+    private const val shortAction="""(?:发生)?(?:境内|境外|跨境)?(消费退款|快捷支付退款|支付退款|消费)"""
+    private const val signature="""(?:【$bankLabel】|\[$bankLabel\])"""
+    private val shortReceipt=Regex(
+        """^$signature?$shortAccount$shortAction[:为]?$price$extra[。!]?$signature?[。!]?$"""
+    )
+    private val opening=Regex("""$datedAccount|$shortAccount$shortAction""")
     private val startsReceipt=Regex("""^(?:[【\[][^】\]]{2,18}[】\]])?$datedAccount""")
     private val postingPattern = Regex(
         """^(?:[【\[][^】\]]{2,18}[】\]])?$start""" +
@@ -81,14 +92,30 @@ internal object BankReceipts {
     }
 
     /** The caller normalizes full-width punctuation and invisible characters. */
-    data class Posting(val kind:Kind,val bankTime:String)
+    data class Posting(val kind:Kind,val undated:Boolean=false,val institution:String?=null)
+
+    private fun shortPosting(text:String):Posting? {
+        val match=shortReceipt.matchEntire(text) ?: return null
+        // An embedded name or signature can constrain a known origin, never
+        // turn a chat or an unknown sender into a bank.
+        val (header,bracket,brand,action,footer,end)=match.destructured
+        var issuer:String?=null
+        for(label in listOf(header,bracket,brand,footer,end)) {
+            if(label.isEmpty())continue
+            val bank=Institutions.bankForLabel(label) ?: return null
+            if(issuer!=null && issuer!=bank)return null
+            issuer=bank
+        }
+        return Posting(if(action=="消费")Kind.OUT else Kind.REFUND,undated=true,institution=issuer)
+    }
 
     // This looser test may only help isolate a line or display a diagnostic.
     // It must never authorize a booking, e.g. for "退款处理中".
-    fun looksLikePosting(body:String):Boolean = body.length>=14 &&
-        startsReceipt.containsMatchIn(gaps.replace(body,"")) && hasMovement(body)
+    fun looksLikePosting(body:String):Boolean = body.length>=10 &&
+        ((startsReceipt.containsMatchIn(gaps.replace(body,"")) && hasMovement(body)) ||
+            (body.length<=360 && shortPosting(displaySpaces.replace(body,""))!=null))
 
-    fun multiplePostings(body:String):Boolean = body.length>27 &&
+    fun multiplePostings(body:String):Boolean = body.length>=20 &&
         opening.findAll(gaps.replace(body,"")).take(2).count()==2
 
     // Many bank alerts omit 成功. Only accept a compact, delimited
@@ -114,10 +141,14 @@ internal object BankReceipts {
     }
 
     fun posting(body:String):Posting? {
-        if(body.length !in 14..360 || ("退款" !in body && "快捷支付" !in body))return null
-        val match=postingPattern.matchEntire(gaps.replace(body,"").replace('〖','【').replace('〗','】')) ?: return null
+        if(body.length !in 10..360)return null
+        val text=body.replace('〖','【').replace('〗','】')
+        if("退" in text || "消" in text)
+            shortPosting(displaySpaces.replace(text,""))?.let { return it }
+        if("退款" !in body && "快捷支付" !in body)return null
+        val match=postingPattern.matchEntire(gaps.replace(text,"")) ?: return null
         if(uncertainRail.containsMatchIn(match.groupValues[2]))return null
         val kind=if(match.groupValues[3].endsWith("退款"))Kind.REFUND else Kind.OUT
-        return Posting(kind,match.groupValues[1].replace(" ",""))
+        return Posting(kind)
     }
 }

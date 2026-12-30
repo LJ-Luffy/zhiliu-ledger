@@ -92,7 +92,7 @@ class ReceiptMutationTest {
                 }
             }
         }
-        assertTrue(positives>=302)
+        assertTrue(positives>=311)
         assertEquals(80,blocked.distinct().size)
         if(issues.isNotEmpty())fail(issues.take(20).joinToString("\n",prefix="Failures "+issues.size+"\n"))
     }

@@ -254,6 +254,7 @@ internal object Institutions {
         }
         sources.filter { it.group==SourceGroup.CREDIT }.forEach { put(it.name,it.institution) }
     }
+    internal fun bankForLabel(label:String):String?=aliases[label]
     private val bankMentions=Regex(aliases.keys.filterNot { it in listOf("掌上生活","全民生活","发现精彩","华彩生活","兴业生活") }
         .sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) })
     private val walletMentions=linkedMapOf(

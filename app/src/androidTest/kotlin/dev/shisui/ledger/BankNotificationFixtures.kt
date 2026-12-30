@@ -115,4 +115,32 @@ internal fun verifyBankNotifications(context:Context) {
     slots.removed("one-reused-key")
     accept(950,ResultTag.BOOKED)
     check(ledger.posted.size==before+2)
+
+    // A short account posting need not contain a timestamp, a trailing 元 or
+    // a completion word. Read actual parcel fields, then preview, save and reopen.
+    val brief="您尾号0000的招行账户境外消费退款人民币0.37"
+    val at=issued+1_800_000
+    val plain=builder().setWhen(at).setContentText(brief)
+    val wrappedRefund=builder().setWhen(at).setContentText(brief)
+        .setStyle(Notification.BigTextStyle().bigText(brief.replace("人民币","人\n民币")))
+    val inbox=builder().setWhen(at).setContentText("交易提醒")
+        .setStyle(Notification.InboxStyle().addLine(brief))
+    val grouped=builder().setWhen(at).setContentText(brief)
+        .setStyle(Notification.BigTextStyle().bigText("$debit\n$brief"))
+    val variants=listOf(plain,wrappedRefund,inbox,grouped).map { checkNotNull(it.read(at)) }
+    val totals=ledger.posted.totals()
+    val decision=checkNotNull(ledger.inspectBank(variants.first()))
+    check(decision.finding.available && decision.finding.amount==37L)
+    val candidate=checkNotNull(decision.capture).ledger
+    vault.save(ledger,candidate)
+    ledger=vault.open()
+    check(ledger==candidate && ledger.posted.totals()==totals.copy(refunds=totals.refunds+37,count=totals.count+1))
+    for(variant in variants) {
+        check(PaymentParser.parse(variant)?.kind==Kind.REFUND)
+        check(ledger.capture(variant)?.tag==ResultTag.REPEAT)
+        check(ledger.inspectBank(variant)?.capture==null)
+    }
+    val pending=checkNotNull(builder().setWhen(at).setContentText(brief)
+        .setStyle(Notification.BigTextStyle().bigText("$brief，银行处理中")).read(at))
+    check(PaymentParser.parse(pending)==null)
 }
